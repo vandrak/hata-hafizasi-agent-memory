@@ -1,0 +1,75 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const BETIK = path.join(__dirname, 'ogrenen.js');
+const SIR = 'ghp_' + 'a1B2c3D4e5'.repeat(3);
+const ts = new Date().toISOString();
+
+const kullanici = (content, ek = {}) => ({ type: 'user', timestamp: ts, cwd: 'C:\\x\\proje', message: { role: 'user', content }, ...ek });
+const arac = (name, input) => ({ type: 'assistant', timestamp: ts, message: { role: 'assistant', content: [{ type: 'tool_use', id: 't', name, input }] } });
+const hata = (m) => kullanici([{ type: 'tool_result', tool_use_id: 't', is_error: true, content: m }]);
+
+function kur(t) {
+  const ev = fs.mkdtempSync(path.join(os.tmpdir(), 'ogrenen-'));
+  t.after(() => fs.rmSync(ev, { recursive: true, force: true }));
+  const proje = path.join(ev, '.claude', 'projects', 'p');
+  fs.mkdirSync(proje, { recursive: true });
+  const yaz = (ad, kayitlar) => fs.writeFileSync(path.join(proje, ad + '.jsonl'), kayitlar.map((k) => JSON.stringify(k)).join('\n') + '\n{"type":"yarim');
+  const kos = (...a) => {
+    const r = spawnSync(process.execPath, [BETIK, ...a], { env: { ...process.env, HOME: ev, USERPROFILE: ev }, encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  return { ev, yaz, kos, oku: (...p) => fs.readFileSync(path.join(ev, '.claude', 'ogrenen', ...p), 'utf8') };
+}
+
+test('hata>=2, düzeltme ve kesinti sorunlu sayılır; sır yazılmaz; tara artımlıdır', (t) => {
+  const { yaz, kos, oku, ev } = kur(t);
+  yaz('s1', [kullanici('başla'), arac('Skill', { skill: 'a-skill' }), hata(`Exit 1 token=${SIR}`), hata('Exit 1'), kullanici('devam')]);
+  yaz('s2', [arac('Skill', { skill: 'b-skill' }), kullanici('olmadı bu, tekrar bak')]);
+  yaz('s3', [arac('Skill', { skill: 'c-skill' }), kullanici('[Request interrupted by user]')]);
+  yaz('s4', [arac('Read', { file_path: 'C:\\u\\.claude\\skills\\d-skill\\SKILL.md' }), hata('tek hata'), kullanici('güzel')]);
+
+  assert.match(kos('tara'), /4 dosya, 4 okundu, 0 hatali, 4 skill olayi, 3 yeni ders adayi/);
+  const rapor = kos('rapor', '30');
+  for (const ad of ['a-skill', 'b-skill', 'c-skill']) assert.match(rapor, new RegExp(`${ad} \\| 1 \\| %0 `));
+  assert.match(rapor, /d-skill \| 1 \| %100 /);
+
+  const ders = kos('dersler', 'a-skill');
+  assert.match(ders, /## Adaylar\n- A-[0-9a-f]{6} \|/);
+  assert.ok(ders.includes('***REDACTED***') && !ders.includes(SIR));
+  assert.ok(!fs.readFileSync(path.join(ev, '.claude', 'ogrenen', 'ogrenen.db')).includes(SIR));
+
+  assert.match(kos('tara'), /0 okundu, 0 hatali, 4 skill olayi, 0 yeni/);
+  assert.strictEqual(oku('dersler', 'a-skill.md').match(/^- A-/gm).length, 1);
+});
+
+test('oneri tekrarlayan istemi bulur, örneği 120 karakterde keser, parolayı gizler', (t) => {
+  const { yaz, kos, oku } = kur(t);
+  const uzun = ' ayrıntı'.repeat(40);
+  ['ocak', 'mart', 'nisan'].forEach((ay, i) => yaz('o' + i, [kullanici(`bülten duyurusu hazırla ${ay} parola=gizli123${uzun}`)]));
+  for (let i = 0; i < 6; i++) yaz('x' + i, [kullanici(`farklı konu numara${i} kelime${i}`)]);
+  yaz('t3', [kullanici('[T3 Code: the agent] bülten duyurusu hazırla')]);
+  kos('tara');
+  const cikti = kos('oneri', '6');
+  assert.match(cikti, /\[istem\] .*(bulten|duyuru).* — 3 oturum/);
+  assert.ok(!cikti.includes('gizli123'));
+  for (const s of cikti.split('\n').filter((l) => l.startsWith('- ['))) assert.ok(s.replace(/^- \[[^\]]*\] /, '').length <= 120);
+  assert.strictEqual(oku('skill-adaylari.md').trim(), cikti.trim());
+});
+
+test('var olan onaylı dersler korunur', (t) => {
+  const { ev, yaz, kos, oku } = kur(t);
+  const dizin = path.join(ev, '.claude', 'ogrenen', 'dersler');
+  fs.mkdirSync(dizin, { recursive: true });
+  fs.writeFileSync(path.join(dizin, 'a-skill.md'), '# DERSLER: a-skill\n\n## Onaylı\n- [kanıtlı] D-1 | korunur\n\n## Adaylar\n');
+  yaz('s1', [arac('Skill', { skill: 'a-skill' }), hata('x yok'), hata('y yok')]);
+  kos('tara');
+  const t2 = oku('dersler', 'a-skill.md');
+  assert.ok(t2.includes('- [kanıtlı] D-1 | korunur') && /^- A-/m.test(t2));
+});
