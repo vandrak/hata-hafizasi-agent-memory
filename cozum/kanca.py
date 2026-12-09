@@ -1,4 +1,4 @@
-"""PostToolUse hook: if the tool response carries a real ERROR, search the solution memory and add a matching record
+"""PostToolUse/PostToolUseFailure/AfterTool hook (Claude Code, Codex CLI, Gemini CLI): if the tool response carries a real ERROR, search the solution memory and add a matching record
 to the context; otherwise stay silent. / Arac yaniti gercek bir HATA tasiyorsa cozum agina bakar, eslesme varsa baglama ekler.
 
 Silent when / Sessiz kalir:
@@ -43,6 +43,9 @@ def duz_metin(x, cikti=None):
                     bayrak = True
                 elif k in ("exit_code", "exitCode", "returncode", "returnCode") and isinstance(w, int) and w != 0:
                     bayrak = True
+                elif k == "error" and w:  # Gemini AfterTool: tool_response.error
+                    bayrak = True
+                    gez(w)
                 else:
                     gez(w)
         elif isinstance(v, list):
@@ -116,6 +119,11 @@ def calistir(d, cozum, simdi=None):
 
 
 def main():
+    for akis in (sys.stdin, sys.stdout):  # Windows'ta varsayılan kod sayfası UTF-8 değildir
+        try:
+            akis.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     try:
         d = json.loads(sys.stdin.read() or "{}")
         import cozum
