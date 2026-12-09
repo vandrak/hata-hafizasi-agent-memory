@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // ogrenen.js: oturum kayitlarindan skill olcumu. Yalniz Node stdlib; ag ve model cagrisi yok.
-// Komutlar: tara | rapor [gun] | dersler [skill] | oneri [n]
+// Komutlar: tara | rapor [gun] | dersler [skill] | oneri [n] | kayit-adayi [gun]
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -38,7 +38,23 @@ function gizle(s) {
   for (const [re, yeni] of SIR_DESENLERI) t = t.replace(re, yeni);
   return t;
 }
-const kirp = (s, n) => gizle(String(s).slice(0, 4000)).replace(/\s+/g, ' ').trim().slice(0, n);
+// Once sirlari sakla, sonra kes: sinirda ortadan bolunen anahtar kalmasin.
+const kirp = (s, n) => gizle(String(s).slice(0, 100000)).replace(/\s+/g, ' ').trim().slice(0, n);
+
+// Kullanici disi metin (ajan/sistem mesaji) ve alinti suzgeci.
+const KULLANICI_DISI = /<agent-message|\[subagent hand-?back\]|<task-notification|\[system notification|<tool_result|<local-command|<subagent/i;
+const SISTEM_BLOK = /<system-reminder[^>]*>[\s\S]*?(<\/system-reminder>|$)/gi;
+function kullaniciMetni(ham) {
+  const t = String(ham || '').replace(SISTEM_BLOK, ' ').trim();
+  return !t || KULLANICI_DISI.test(t) ? '' : t;
+}
+// Kod blogu, > alinti, yapistirilan icerik, tirnak ici ve uzun basliklı talimat kullanicinin kendi sozu sayilmaz.
+function alintisiz(p) {
+  p = String(p || '');
+  if (p.length > 1500 && (p.match(/^#{1,4} /gm) || []).length >= 3) return '';
+  return p.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/<pasted_content[^>]*>[\s\S]*?(<\/pasted_content>|$)/gi, ' ')
+    .replace(/^\s*>.*$/gm, ' ').replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g, ' ');
+}
 
 const sade = (s) => s.toLocaleLowerCase('tr').replace(/ı/g, 'i').normalize('NFD').replace(/\p{M}/gu, '');
 const DUZELTME = /\b(olmadi|olmamis|yanlis|duzelt)/;
@@ -190,15 +206,17 @@ function ayristir(dosya, skiller) {
     if (ham.startsWith('[T3 Code:')) otomatikOturum = true;
     if (OTOMATIK.test(ham)) continue;
 
-    const metin = ham.replace(/<\/?pasted_content[^>]*>/g, ' ').trim();
+    const kul = kullaniciMetni(ham);
+    if (!kul) continue; // ajan/sistem mesaji: acik olayi kapatmaz, istem sayilmaz
+    const metin = alintisiz(kul).replace(/\s+/g, ' ').trim();
     if (acik) {
-      if (DUZELTME.test(sade(metin.slice(0, 200)))) {
+      if (metin && DUZELTME.test(sade(metin.slice(0, 200)))) {
         acik.duzeltme++;
         acik.kanit = 'kullanici: ' + kirp(metin, 180);
       }
       kapat();
     }
-    if (!otomatikOturum && istemler.length < 3) {
+    if (!otomatikOturum && metin && istemler.length < 3) {
       istemler.push({ oturum, ts, proje, sira: istemler.length, metin: kirp(metin, 300) });
     }
   }
@@ -487,6 +505,79 @@ function oneri(n) {
   console.log(metin.trimEnd());
 }
 
+// ---------- cozum agi kayit adaylari ----------
+const HATA_SATIRI = /error|hata|failed|cannot|can't|not found|denied|exception|traceback|refused|timeout|stalled|exit code/i;
+const YOK_SAY = /user doesn't want to (proceed|take this action)|Request interrupted/i;
+
+// Degisken parcalari (yol, sayi, hex) atip hata metnini karsilastirilabilir anahtara indirger.
+function hataAnahtari(satir) {
+  return sade(satir)
+    .replace(/[a-z]:[\/][^\s"']*|(?:\/[\w.@-]+){2,}/g, '<yol>')
+    .replace(/0x[0-9a-f]+|\b[0-9a-f]{8,}\b/g, '<hex>')
+    .replace(/\d+/g, '<n>')
+    .replace(/\s+/g, ' ').trim().slice(0, 140);
+}
+
+// Imza: degisken parcalar disinda kalan en uzun duz metin parcasi (>= 8 karakter), yoksa bos.
+function imzaOnerisi(satir) {
+  const parcalar = gizle(satir).split(/\d+|[A-Za-z]:[\/]\S*|(?:\/[\w.@-]+){2,}|[|"`]/)
+    .map((p) => p.replace(/\s+/g, ' ').trim()).filter((p) => p.length >= 8 && !p.includes('***'));
+  return parcalar.sort((a, b) => b.length - a.length)[0] || '';
+}
+
+function hataSatiri(metin) {
+  const satirlar = String(metin).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^exit code \d+$/i.test(l));
+  return satirlar.find((l) => HATA_SATIRI.test(l)) || satirlar[0] || '';
+}
+
+// Yazdirilan komut yapistirilip calistirilabilir: $ ` \ " ! gibi kabuk karakterleri hata metninden temizlenir.
+const kabukGuvenli = (t) => String(t).replace(/["`]/g, "'").replace(/[$\\!]/g, ' ').replace(/\s+/g, ' ').trim();
+
+function kayitAdayi(gun) {
+  const sinir = Date.now() - gun * 86400000;
+  const gruplar = new Map();
+  for (const dosya of jsonlBul(PROJELER)) {
+    let st;
+    try { st = fs.statSync(dosya); } catch { continue; }
+    if (st.mtimeMs < sinir) continue;
+    const oturum = path.basename(dosya, '.jsonl');
+    for (const satir of satirlar(dosya)) {
+      if (!satir.includes('"is_error"')) continue;
+      let j;
+      try { j = JSON.parse(satir); } catch { continue; }
+      const icerik = j && j.message && j.message.content;
+      if (!Array.isArray(icerik)) continue;
+      for (const b of icerik) {
+        if (!b || b.type !== 'tool_result' || !b.is_error) continue;
+        const metin = icerikMetni(b.content);
+        if (!metin || YOK_SAY.test(metin)) continue;
+        const ilk = hataSatiri(metin);
+        const anahtar = hataAnahtari(ilk);
+        if (anahtar.length < 8) continue;
+        const g = gruplar.get(anahtar) || { sayi: 0, oturumlar: new Set(), ornek: ilk };
+        g.sayi++;
+        g.oturumlar.add(oturum);
+        gruplar.set(anahtar, g);
+      }
+    }
+  }
+  const adaylar = [...gruplar.values()].filter((g) => g.sayi >= 2)
+    .sort((a, b) => b.sayi - a.sayi || b.oturumlar.size - a.oturumlar.size).slice(0, 10);
+  if (!adaylar.length) {
+    console.log(`Son ${gun} günde tekrar eden hata metni yok.`);
+    return;
+  }
+  console.log(`Son ${gun} günde tekrar eden hatalar (yalnız öneri, hiçbir şey yazılmadı; cozum.py ara ile önce kontrol et):
+`);
+  for (const g of adaylar) {
+    const ornek = kabukGuvenli(kirp(g.ornek, 160));
+    const imza = kabukGuvenli(imzaOnerisi(g.ornek));
+    console.log(`# ${g.sayi} kez, ${g.oturumlar.size} oturum`);
+    console.log(`cozum.py ekle --belirti "${ornek}" --imza "${imza}" --kok "" --cozum "" --alan genel
+`);
+  }
+}
+
 // ---------- giris ----------
 function sayi(deger, varsayilan) {
   if (deger === undefined) return varsayilan;
@@ -500,9 +591,13 @@ function ana([komut, arg]) {
   if (komut === 'rapor') return rapor(sayi(arg, 30));
   if (komut === 'dersler') return dersler(arg);
   if (komut === 'oneri') return oneri(sayi(arg, 6));
-  console.error('kullanım: node ogrenen.js tara | rapor [gün] | dersler [skill] | oneri [n]');
+  if (komut === 'kayit-adayi') return kayitAdayi(sayi(arg, 14));
+  console.error('kullanım: node ogrenen.js tara | rapor [gün] | dersler [skill] | oneri [n] | kayit-adayi [gün]');
   process.exitCode = 2;
 }
 
-try { ana(process.argv.slice(2)); }
-catch (err) { console.error('ogrenen: ' + err.message); process.exitCode = 1; }
+if (require.main === module) {
+  try { ana(process.argv.slice(2)); }
+  catch (err) { console.error('ogrenen: ' + err.message); process.exitCode = 1; }
+}
+module.exports = { gizle, kirp, kullaniciMetni, alintisiz, kabukGuvenli, hataAnahtari, imzaOnerisi };
