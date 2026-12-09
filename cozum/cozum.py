@@ -114,7 +114,11 @@ SIR = [
 ]
 
 
+PRIVATE = re.compile(r"<private>[\s\S]*?(?:</private>|$)", re.I)  # claude-mem'deki <private> blok kuralı
+
+
 def gizle(metin):
+    metin = PRIVATE.sub(SIR_YERI, metin)
     for rx, yeni in SIR:
         metin = rx.sub(yeni, metin)
     return metin

@@ -89,7 +89,7 @@ def _benzerler(k, hepsi, en_cok=8):
 def kayit_notu(k, hepsi, eski=None):
     alan = str(k.get("alan") or "genel")
     tags = ["hata-hafizasi", "alan/" + (_etiket(alan) or "genel")] + [t for t in _etiketler(k) if t != "hata-hafizasi"]
-    ust = ["---", f"id: {_yaml(str(k.get('id', '')))}", f"tags: {_yaml(tags)}", f"alan: {_yaml(alan)}"]
+    ust = ["---", 'type: "hata-cozumu"', f"id: {_yaml(str(k.get('id', '')))}", f"tags: {_yaml(tags)}", f"alan: {_yaml(alan)}"]
     if k.get("tarih"):
         ust.append(f"tarih: {k['tarih']}")
     ust += [f"isabet: {int(k.get('isabet', 0) or 0)}", f"durum: {_yaml(_durum(k))}",

@@ -34,7 +34,7 @@ class ObsidianTest(Taban):
         k0 = self.kayitlar()[0]
         yol = self.not_yolu(k0["id"])
         metin = oku(yol)
-        self.assertTrue(metin.startswith("---\nid: "))
+        self.assertTrue(metin.startswith("---\ntype: \"hata-cozumu\"\nid: "))
         for parca in ("tags: [", "alan: ", "durum: ", "hh_ozet: ", "## Çözüm", "## Tutmayanlar", "[[MOC ", "## Notlar"):
             self.assertIn(parca, metin)
         self.assertNotIn("\r", metin)
@@ -83,6 +83,8 @@ class ObsidianTest(Taban):
         ham = oku(os.path.join(self.veri, "kayitlar.jsonl"))
         self.assertNotIn(sir, ham)
         self.assertIn("***REDACTED***", ham)
+        rc, out = self.kos("cozum.py", "ekle", "--belirti", "gizli blok denemesi", "--cozum", "adım <private>iç bilgi 12345</private> sonra devam")
+        self.assertNotIn("iç bilgi", oku(os.path.join(self.veri, "kayitlar.jsonl")))
 
 
 class DayaniklilikTest(Taban):
