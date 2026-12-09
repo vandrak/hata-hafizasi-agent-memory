@@ -73,3 +73,24 @@ test('var olan onaylı dersler korunur', (t) => {
   const t2 = oku('dersler', 'a-skill.md');
   assert.ok(t2.includes('- [kanıtlı] D-1 | korunur') && /^- A-/m.test(t2));
 });
+
+test('kayit-adayi: tekrar eden hatayı cozum.py ekle önerisine çevirir, tek seferlikleri ve sırları yazmaz', (t) => {
+  const { yaz, kos, ev } = kur(t);
+  yaz('k1', [arac('Bash', { command: 'x' }), hata('Exit code 1\ncontext.db schema is version 3, expected 4'), hata(`token=${SIR} Error: tek seferlik 77`)]);
+  yaz('k2', [arac('Bash', { command: 'x' }), hata('Exit code 1\ncontext.db schema is version 5, expected 4'),
+    hata("The user doesn't want to proceed with this tool use.")]);
+  const cikti = kos('kayit-adayi', '7');
+  assert.match(cikti, /# 2 kez, 2 oturum/);
+  assert.match(cikti, /cozum\.py ekle --belirti "context\.db schema is version 3, expected 4" --imza "context\.db schema is version"/);
+  assert.ok(!cikti.includes('tek seferlik') && !cikti.includes(SIR));
+  assert.ok(!cikti.includes("doesn't want"));
+  assert.ok(!fs.existsSync(path.join(ev, '.claude', 'ogrenen')), 'hiçbir şey yazılmamalı');
+});
+
+test('kayit-adayi: tekrar yoksa bunu söyler, geçersiz gün sayısı reddedilir', (t) => {
+  const { yaz, kos, ev } = kur(t);
+  yaz('k1', [arac('Bash', { command: 'x' }), hata('Exit code 1\nbirinci benzersiz hata metni')]);
+  assert.match(kos('kayit-adayi'), /tekrar eden hata metni yok/);
+  const r = spawnSync(process.execPath, [BETIK, 'kayit-adayi', '0'], { env: { ...process.env, HOME: ev, USERPROFILE: ev }, encoding: 'utf8' });
+  assert.notStrictEqual(r.status, 0);
+});
