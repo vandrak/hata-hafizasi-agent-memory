@@ -1,6 +1,7 @@
 """kur.py ve çok-araç kancası: Gemini/Codex yük biçimleri, ayar birleştirme, bozuk JSON, desteksiz araç."""
 import json, os, subprocess, sys, unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_cozum import Taban, KOK
 
 

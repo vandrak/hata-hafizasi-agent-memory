@@ -103,7 +103,8 @@ def main(argv=None):
     if yol.exists():
         shutil.copy2(yol, yol.with_name(yol.name + ".bak-hata-hafizasi"))
     yaz_atomik(yol, veri)
-    print(f"{a.hedef}: kuruldu ({yol}); yeni oturumda etkin")
+    print(f"{a.hedef}: kuruldu ({yol}). Aracı yeniden başlat ve kancanın yüklendiğini aracın kendi kanca listesinde doğrula;")
+    print("  bazı araçlar proje/kullanıcı kancasını ayrıca güven onayına bağlayabilir (resmî belgeye bak: adaptors/README.md).")
     return 0
 
 

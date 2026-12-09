@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "AfterTool": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "hata-hafizasi",
+            "type": "command",
+            "command": "\"python\" -X utf8 \"<DEPO>/cozum/kanca.py\"",
+            "timeout": 10000
+          }
+        ]
+      }
+    ]
+  }
+}

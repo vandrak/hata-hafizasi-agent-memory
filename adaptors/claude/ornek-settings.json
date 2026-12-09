@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash|PowerShell|mcp__.*|WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"python\" -X utf8 \"<DEPO>/cozum/kanca.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell|mcp__.*|WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"python\" -X utf8 \"<DEPO>/cozum/kanca.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

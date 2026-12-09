@@ -121,7 +121,7 @@ def calistir(d, cozum, simdi=None):
 def main():
     for akis in (sys.stdin, sys.stdout):  # Windows'ta varsayılan kod sayfası UTF-8 değildir
         try:
-            akis.reconfigure(encoding="utf-8", errors="replace")
+            akis.reconfigure(encoding="utf-8-sig" if akis is sys.stdin else "utf-8", errors="replace")  # PowerShell BOM ekleyebilir
         except Exception:
             pass
     try:

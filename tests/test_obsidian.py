@@ -2,6 +2,7 @@
 import json, os, subprocess, sys, unittest
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_cozum import Taban, COZUM
 
 
