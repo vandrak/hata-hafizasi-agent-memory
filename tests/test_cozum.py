@@ -53,6 +53,14 @@ class KancaTest(Taban):
         d = {"session_id": "s3", "tool_input": {"command": "t"}, "tool_response": "Exit code 1\nsubagent stalled: no progress for 600s"}
         self.assertIn("[C002]", json.loads(self.hook(d))["hookSpecificOutput"]["additionalContext"])
 
+    def test_post_tool_use_failure(self):
+        d = {"hook_event_name": "PostToolUseFailure", "session_id": "s4", "tool_name": "Bash",
+             "tool_input": {"command": "t"}, "error": "Exit code 1\nschema is version 3, expected 4"}
+        cikti = json.loads(self.hook(d))["hookSpecificOutput"]
+        self.assertEqual(cikti["hookEventName"], "PostToolUseFailure")
+        self.assertIn("[C001]", cikti["additionalContext"])
+        self.assertEqual(self.hook(dict(d, session_id="s5", is_interrupt=True)), "")
+
 
 class CozumTest(Taban):
     def test_imza_komutu_eskiyi_saklar(self):

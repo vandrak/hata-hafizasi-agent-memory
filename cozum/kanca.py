@@ -85,7 +85,12 @@ def calistir(d, cozum, simdi=None):
     girdi = json.dumps(d.get("tool_input", ""), ensure_ascii=False).lower()
     if any(a in girdi for a in KENDI_DOSYA):
         return None
-    metin, bayrak = duz_metin(d.get("tool_response"))
+    if d.get("is_interrupt"):
+        return None
+    if d.get("hook_event_name") == "PostToolUseFailure" or "error" in d:
+        metin, bayrak = str(d.get("error") or ""), True  # PostToolUseFailure: hata metni `error` alanında
+    else:
+        metin, bayrak = duz_metin(d.get("tool_response"))
     metin = metin[:200000]
     if not metin.strip() or not hata_mi(metin, bayrak):
         return None
@@ -116,7 +121,7 @@ def main():
         import cozum
         txt = calistir(d, cozum)
         if txt:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": txt}}, ensure_ascii=False))
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": d.get("hook_event_name") or "PostToolUse", "additionalContext": txt}}, ensure_ascii=False))
     except Exception:
         pass
     return 0
