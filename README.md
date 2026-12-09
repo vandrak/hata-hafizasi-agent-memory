@@ -1,85 +1,110 @@
-# hata-hafizasi
+# hata-hafizasi-agent-memory: kodlama ajanları için yerel hata hafızası
 
-Kodlama ajanları için yerel hata hafızası (Claude Code, Codex CLI, Gemini CLI, OpenCode, Cursor, Copilot CLI, Antigravity). Model çağrısı yok, dışarıya veri gitmez. Çekirdek araçtan bağımsız bir Python CLI'dir (yalnız standart kütüphane); kancalar ince adaptördür. Tek kanonik yapı: **çözüm ağı** (`cozum/`).
+Türkçe · [English](README.en.md)
 
-## Mimari
+**hata-hafizasi-agent-memory**, Claude Code, Codex CLI ve Gemini CLI gibi yapay zekâ kodlama ajanları için çalışan, yerelde duran bir hata hafızasıdır. Çözdüğünüz her hatayı "belirti, kök neden, çözüm" kaydı olarak saklar ve aynı hata yeniden çıktığında kaydı bulup gösterir; böylece ajan aynı çözümü her oturumda baştan aramaz. Yalnız standart kütüphaneyle çalışan tek bir Python komut satırı aracıdır, model çağrısı yapmaz ve hiçbir veriyi dışarı göndermez.
 
-| Parça | Görev |
-|---|---|
-| `cozum/cozum.py` | Kayıt defteri CLI'si: `ara`, `ekle`, `basarisiz`, `alternatif`, `kullanildi`, `imza`, `listele`, `sar -- <komut>`, `obsidian-aktar`, `obsidian-oku`. Yazımlar kilit dosyasıyla sıralanır, LF yazar, BOM'lu dosyayı okur; sır gibi görünen metin kayda girmeden gizlenir. Veri: `$COZUM_AGI_DIR/kayitlar.jsonl` (yoksa `~/.cozum-agi`). Genel seçenek `--dosya <yol>` başka bir jsonl'da (ör. repo içi `docs/hata-cozumleri.jsonl`) çalışır; yeni id o dosyadaki öneki izler (yoksa `C`). `etiket` virgüllü metin ya da liste olabilir. |
-| `cozum/kanca.py` | `PostToolUseFailure` + `PostToolUse` kancası. Başarısız araç çağrısı yalnız `PostToolUseFailure`'a gelir (hata metni `error` alanında); `PostToolUse` başarılı dönen ama içinde hata taşıyan çıktılar (HTTP 4xx/5xx gibi) içindir. Yanıt gerçek bir hata taşıyorsa (is_error, `Exit code N`, Traceback, satır başı `Error:`, HTTP 4xx/5xx) kayıtlarda arar; eşleşmeyi bağlama ekler. Kendi dosyalarına bakan komutlarda, kayıt dökümlerinde ve hatasız çıktıda sessizdir; aynı kayıt aynı `session_id`'de ikinci kez basılmaz. |
-| `cozum/obsidian.py` | Kayıtları Obsidian notlarına çevirir ve not düzenlemelerini geri alır (aşağıda). |
-| `kur.py` | `--hedef claude|codex|gemini` için kancayı ayar dosyasına birleştirir (yedekli, kuru çalışma varsayılan); diğer araçlarda `sar` yolunu anlatır. |
-| `adaptors/` | Araç başına kanca biçimi ve doğrulama notları. |
-| `AGENTS.md` | Araçtan bağımsız ajan talimatı ("Hata çıkınca" döngüsü). |
-| `cozum/md_aktar.py` | Eski Markdown defterini (`HATA-COZUMLERI.md`) JSONL kayıtlarına çevirir. |
-| `cozum/ornek-kayitlar.jsonl` | İki uydurma örnek kayıt (gerçek kayıt repoya girmez). |
-| `ogrenen.js` | Oturum kayıtlarından skill ölçümü; `kayit-adayi [gün]` tekrar eden hataları `cozum.py ekle` önerisine çevirir (yazmaz). |
-| `hata-hatirlat.js` | **Eski.** `PostToolUseFailure` + Markdown defter. Yerine `cozum/kanca.py` kullan; geçiş için `md_aktar.py`. |
+Kodlama ajanlarıyla her gün çalışan ve aynı hatalara tekrar tekrar takılan geliştiriciler için yazıldı: kararsız bir derleme adımı, yanlış ayarlı bir vekil sunucu, bir kez göç gerektiren bir araç gibi. Çekirdek `cozum/cozum.py` dosyasıdır; kancalar ve `AGENTS.md` bunun üzerine ince katmanlardır.
 
-İmza kuralı: `|` ile ayrılan her parça kelime sınırıyla eşleşir ve en az 8 karakter ya da 2 sözcük olmalıdır; daha kısa parça yalnız benzerlik puanına katkı verir (genel sözcükler yanlış pozitif üretmesin diye).
-
-## Kurulum
-
-1. `cozum/` klasörünü bir yere kopyala. İsteğe bağlı: `COZUM_AGI_DIR` ile kayıt klasörünü seç; ilk denemede `cozum/ornek-kayitlar.jsonl` dosyasını o klasöre `kayitlar.jsonl` adıyla koy.
-2. `settings.json` içine kancayı ekle:
-
-```json
-{
-  "hooks": {
-    "PostToolUseFailure": [
-      {
-        "matcher": "Bash|PowerShell|mcp__.*|WebFetch",
-        "hooks": [{ "type": "command", "command": "python -X utf8 /yol/cozum/kanca.py" }]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Bash|PowerShell|mcp__.*|WebFetch",
-        "hooks": [{ "type": "command", "command": "python -X utf8 /yol/cozum/kanca.py" }]
-      }
-    ]
-  }
-}
-```
-
-3. Eski defterin varsa: `python -X utf8 cozum/md_aktar.py HATA-COZUMLERI.md` (kuru çalışma), sonra `--yaz`.
-
-## Araç uyumu
+## Hangi ajanlarla çalışır?
 
 | Araç | Otomatik kanca | Kurulum | Yedek yol |
 |---|---|---|---|
 | Claude Code | `PostToolUseFailure` + `PostToolUse` | `python kur.py --hedef claude --yaz` | `sar` |
-| Codex CLI | `PostToolUse` (`hooks.json`; ayrı hata olayı yok, hata metni yanıttan ayıklanır) | `--hedef codex --yaz` | `sar` |
-| Gemini CLI | `AfterTool` (`settings.json`, `tool_response.error`) | `--hedef gemini --yaz` | `sar` |
-| OpenCode, Cursor, Copilot CLI, Antigravity | yazılmadı: kanca/eklenti yük biçimi doğrulanamadı | yok | `sar` + `AGENTS.md` |
+| Codex CLI | `PostToolUse` (`hooks.json`; ayrı hata olayı yok, hata metni yanıttan ayıklanır) | `python kur.py --hedef codex --yaz` | `sar` |
+| Gemini CLI | `AfterTool` (`settings.json`, `tool_response.error`) | `python kur.py --hedef gemini --yaz` | `sar` |
+| OpenCode, Cursor, Copilot CLI, Antigravity | yazılmadı: kanca yük biçimi resmî belgeden doğrulanamadı | yok | `sar` + `AGENTS.md` |
 
-Her araçta çalışan yol: `python -X utf8 cozum/cozum.py sar -- <komut ...>` komutu çalıştırır, çıktıyı aynen geçirir, sıfır dışı çıkışta hafızada arar ve eşleşmeyi stderr'e basar; çıkış kodu korunur. Etkileşimli komutlarda kullanma (çıktı yakalanır). Ayrıntı ve kaynaklar: `adaptors/README.md`.
+`sar` sarmalayıcısı kabuk komutu çalıştırabilen her ajanda işe yarar; `AGENTS.md` ise herhangi bir ajana arama döngüsünü anlatır. Araç başına notlar ve kaynaklar [`adaptors/README.md`](adaptors/README.md) dosyasında.
 
-## Obsidian ile kullanım
+## Nasıl kurulur?
 
+Python 3 gerekir. Python 3.14 ve Node.js 24 ile denendi. Klon klasörünün adı depo adıyla aynıdır:
+
+```bash
+git clone https://github.com/vandrak/hata-hafizasi-agent-memory
+cd hata-hafizasi-agent-memory
+
+# isteğe bağlı: kayıtların yeri (varsayılan ~/.cozum-agi)
+export COZUM_AGI_DIR="$HOME/.cozum-agi"
+mkdir -p "$COZUM_AGI_DIR"
+cp cozum/ornek-kayitlar.jsonl "$COZUM_AGI_DIR/kayitlar.jsonl"   # iki uydurma örnek kayıt
+
+# kancayı kur (varsayılan kuru çalışmadır; --yaz uygular)
+python kur.py --hedef claude
+python kur.py --hedef claude --yaz
 ```
-python -X utf8 cozum/cozum.py obsidian-aktar --kasa <kasa klasörü> [--alt Hata-Hafizasi]
-python -X utf8 cozum/cozum.py obsidian-oku   --kasa <kasa klasörü> [--alt Hata-Hafizasi] [--yaz]
+
+`kur.py` kancayı aracın ayar dosyasına birleştirir, önce `.bak-hata-hafizasi` uzantılı yedek alır, geçerli JSON olmayan dosyaya dokunmaz ve iki kez çalıştırılabilir. Kurulumdan sonra aracı yeniden başlatın ve kancanın aracın kendi kanca listesinde göründüğünü doğrulayın; bazı araçlar kullanıcı kancası için önce güven onayı ister.
+
+Kanca kullanmayacaksanız ajana [`AGENTS.md`](AGENTS.md) dosyasını izletin ve komutları `sar` üzerinden çalıştırın.
+
+## Nasıl kullanılır?
+
+```bash
+COZUM="python -X utf8 cozum/cozum.py"
+
+# 1. Hata çıktı: önce ara
+$COZUM ara "npm ERR network ETIMEDOUT registry.npmjs.org"
+
+# 2. Kayıt yok, hatayı çözdün: kaydet
+$COZUM ekle --belirti "npm install ETIMEDOUT registry" \
+  --imza "ETIMEDOUT registry.npmjs.org|npm ERR network" \
+  --kok "kurumsal vekil sunucusu" --cozum "npm proxy ayarını düzelt" --alan npm
+
+# 3. Kayıtlı çözüm tutmadı: tekrar denenmesin diye not et
+$COZUM basarisiz C003 "npm cache clean denendi, tutmadı"
+
+# 4. Herhangi bir komutu sar: çıkış kodu sıfır değilse hafızada arar, eşleşmeyi stderr'e basar
+$COZUM sar -- npm install
 ```
 
-- Her kayıt `<alt>/<id>.md` notu olur: YAML özellikleri (`id`, `tags`, `alan`, `tarih`, `isabet`, `durum`, `imza`, `aliases`), başlık = belirti, bölümler *Kök neden / Çözüm / Doğrulama / Tutmayanlar / İlişkili*. Alan indeksi `MOC <alan>` ve `MOC` notları üretilir; benzer kayıtlara `[[C002|...]]` bağlantısı verilir. Dataview örnekleri `MOC.md` içindedir.
-- İdempotenttir: değişmeyen not yeniden yazılmaz. `## Notlar` bölümü ve sonrası sana aittir, korunur. Sır gibi görünen metin nota yazılmadan gizlenir.
-- `obsidian-oku` varsayılan kuru çalışmadır. Nottaki Çözüm/Kök neden/Doğrulama/Tutmayanlar/imza düzenlemelerini JSONL'a alır. Notta `hh_ozet` (aktarım anındaki özet) tabandır: yalnız not değiştiyse uygulanır; JSONL de değiştiyse JSONL esastır ve fark raporlanır. Yetim notlar silinmez.
-- Kasayı bulut eşitlemesi ya da git ile paylaşıyorsan notlar da paylaşılır; kaydı repoya koymadan önce sır taraması yap.
+Eşleşme şöyle görünür; tutmayan denemeler de listelenir:
 
-## Kural döngüsü
-
-1. Hata/takılmada önce `python -X utf8 cozum.py ara "<hata metni>"` (kanca bunu otomatik önerir).
-2. Kayıt varsa çözümü uygula; `TUTMADI` satırlarını tekrar deneme.
-3. İşe yaradıysa `kullanildi <id>`; yaramadıysa başka çözüm bul → `alternatif <id> "..."`, denenen ve tutmayanı `basarisiz <id> "..."` ile kaydet.
-4. Yeni hata çözüldüyse `ekle --belirti ... --imza "a b|c d" --kok ... --cozum ...`.
-5. Bir imza çok genel çıkarsa `imza <id> "yeni imza|ikinci parça"` ile sıkılaştır (eskisi `eski_imza`'ya düşer).
-6. Tekrar eden ama kaydı olmayan hataları bulmak için: `node ogrenen.js kayit-adayi 14`.
-
-## Test
-
+```text
+[C003] (npm, eşleşme 1.00) npm install ETIMEDOUT registry
+  kök: kurumsal vekil sunucusu
+  ÇÖZÜM: npm proxy ayarını düzelt
+  TUTMADI (tekrar deneme): npm cache clean denendi, tutmadı
 ```
+
+Diğer komutlar: `alternatif <id> "..."` (yeni çözüm birincil olur, eskisi tutmayan not olur), `kullanildi <id> [ok|tutmadi]` (isabet sayacı), `imza <id> "a b|c d"` (imzayı sıkılaştırır, eskisi `eski_imza`'da kalır), `listele [alan]`, `obsidian-aktar`, `obsidian-oku`.
+
+## Nasıl çalışır?
+
+- **Kayıtlar** `kayitlar.jsonl` içinde satır satır durur: belirti, imza, kök neden, çözüm, doğrulama, tutmayan denemeler, isabet sayısı. Yazım atomiktir ve kilit dosyasıyla sıraya girer; bozuk satırlar atlanır.
+- **Eşleştirme** önce imzaya bakar, sonra sözcük benzerliğine düşer. `|` ile ayrılan her imza parçası kelime sınırıyla eşleşir ve en az 8 karakter ya da 2 sözcük olmalıdır; daha kısa parça yalnız benzerlik puanına katkı verir, böylece genel sözcükler yanlış eşleşme üretmez.
+- **Kanca** (`cozum/kanca.py`) araç yanıtında gerçek bir hata varsa arar: `is_error`, `Exit code N`, Python Traceback, satır başında `Error:` ya da HTTP 4xx/5xx. Hatasız çıktıda, hafızanın kendi dosyalarına bakan komutlarda ve aynı oturumda zaten gösterilmiş kayıtta sessiz kalır.
+- **Sırlar**: anahtar, belirteç ya da parola gibi görünen metin kayda girmeden gizlenir. Yine de kayda ne yazacağınızı siz denetlersiniz.
+- **Obsidian**: `obsidian-aktar --kasa <kasa>` her kayıt için YAML özellikli, bağlantılı bir not ve indeks notları üretir; `obsidian-oku` (`--yaz` verilmedikçe kuru çalışma) not düzenlemelerinizi JSONL'a geri alır. `## Notlar` bölümünden sonrası size aittir, korunur.
+- **`ogrenen.js`** (isteğe bağlı, Node.js) `~/.claude` altındaki Claude Code oturum kayıtlarını okur; `kayit-adayi [gün]` tekrar eden hatalar için `ekle` önerileri üretir, hiçbir şey yazmaz. `node:sqlite` kullandığı için yeni bir Node.js sürümü ister.
+- **Eski parçalar**: `hata-hatirlat.js` ve `hata-hatirlat-kur.py` eski Markdown defteri kancasıdır; `cozum/md_aktar.py` eski Markdown defterini JSONL'a çevirir.
+
+## Sınırlamalar
+
+- Kayıtlar tek makinede ve tek `COZUM_AGI_DIR` içinde yereldir; kendiliğinden eşitlenmez. Obsidian kasasını bulut eşitlemesi ya da git ile paylaşırsanız notlar da paylaşılır; önce sır taraması yapın.
+- Eşleştirme imza ve sözcük benzerliğine dayanır, anlamsal arama değildir. Kötü seçilmiş imza kaçırmaya ya da yanlış eşleşmeye yol açar; `imza` komutuyla düzeltin.
+- Otomatik kanca yalnız Claude Code, Codex CLI ve Gemini CLI için var. Diğer araçlarda `sar` ve `AGENTS.md` kullanılır.
+- `sar` komutun çıktısını yakalar; etkileşimli komutlarda kullanmayın.
+- `ogrenen.js` yalnız Claude Code kayıtlarını anlar.
+
+## Sık sorulan sorular
+
+**Hatalarım bir sunucuya ya da modele gidiyor mu?** Hayır. Ağ ya da model çağrısı yapılmaz; kayıtlar yerel bir JSONL dosyasında kalır.
+
+**Ajanın işe yaramayan çözümü tekrar denemesini nasıl engellerim?** `basarisiz <id> "ne denendi, neden tutmadı"` ile kaydedin. Arama sonuçlarında `TUTMADI` olarak görünür; `AGENTS.md` ajana bu satırları tekrar denememesini söyler.
+
+**Kanca desteği olmayan bir ajanla kullanabilir miyim?** Evet. `AGENTS.md` içindeki "Hata çıkınca" bölümünü projenin ajan talimatına kopyalayın ve komutları `sar` ile çalıştırın.
+
+**Kayıtlar nerede durur, bir depoda tutabilir miyim?** `$COZUM_AGI_DIR/kayitlar.jsonl` içinde, varsayılan `~/.cozum-agi`. `--dosya docs/hata-cozumleri.jsonl` gibi bir yol verirseniz tüm komutlar depo içindeki dosyada çalışır. Commit etmeden önce kayıtlarda sır ve kişisel yol olmadığından emin olun.
+
+**Testleri nasıl çalıştırırım?**
+
+```bash
+python -X utf8 -m unittest discover -s tests
 node --test
-python -X utf8 -m unittest discover
 ```
+
+## Lisans
+
+MIT, bkz. [LICENSE](LICENSE).
