@@ -61,7 +61,7 @@ function alintisiz(p) {
 
 const sade = (s) => s.toLocaleLowerCase('tr').replace(/ı/g, 'i').normalize('NFD').replace(/\p{M}/gu, '');
 const DUZELTME = /\b(olmadi|olmamis|yanlis|duzelt)/;
-const OTOMATIK = /^(\[Request interrupted|Caveat:|This session is being continued|<(?!pasted_content)[a-z][\w-]*[ >])/;
+const OTOMATIK = /^(\[T3 Code:|\[Request interrupted|Caveat:|This session is being continued|<(?!pasted_content)[a-z][\w-]*[ >])/;
 
 // ---------- dosya okuma ----------
 function* satirlar(dosya) {
@@ -88,7 +88,7 @@ function jsonlBul(kok, liste = []) {
   try { girdiler = fs.readdirSync(kok, { withFileTypes: true }); } catch { return liste; }
   for (const g of girdiler) {
     const tam = path.join(kok, g.name);
-    if (g.isDirectory()) jsonlBul(tam, liste);
+    if (g.isDirectory()) { if (!g.name.includes('t3-caches')) jsonlBul(tam, liste); }
     else if (g.name.endsWith('.jsonl')) liste.push(tam);
   }
   return liste;
@@ -102,7 +102,7 @@ function kuruluSkiller() {
 }
 
 // ---------- ayristirma ----------
-const ATLA = new Set(['cd', 'set', 'export', 'proxy', 'sudo', 'time', 'timeout', 'env', 'call', '&', '{', '(']);
+const ATLA = new Set(['cd', 'set', 'export', 'rtk', 'proxy', 'sudo', 'time', 'timeout', 'env', 'call', '&', '{', '(']);
 function komutAdi(komut) {
   for (const parca of String(komut).split(/\n|&&|;|\|\|?/)) {
     for (let s of parca.trim().split(/\s+/)) {
@@ -134,6 +134,7 @@ function ayristir(dosya, skiller) {
   let proje = '';
   let acik = null;
   let satirNo = 0;
+  let otomatikOturum = false;
 
   const kapat = () => {
     if (!acik) return;
@@ -204,6 +205,7 @@ function ayristir(dosya, skiller) {
       if (skiller.has(ad)) ac(ad, 'slash', ts);
       continue;
     }
+    if (ham.startsWith('[T3 Code:')) otomatikOturum = true;
     if (OTOMATIK.test(ham)) continue;
 
     const kul = kullaniciMetni(ham);
@@ -216,7 +218,7 @@ function ayristir(dosya, skiller) {
       }
       kapat();
     }
-    if (metin && istemler.length < 3) {
+    if (!otomatikOturum && metin && istemler.length < 3) {
       istemler.push({ oturum, ts, proje, sira: istemler.length, metin: kirp(metin, 300) });
     }
   }
@@ -453,7 +455,7 @@ function aracKaliplari(satirlarDb) {
   for (const r of satirlarDb) {
     const ad = r.oge.slice(r.oge.indexOf(':') + 1);
     if (r.oge.startsWith('bash:') && (GENEL_ARAC.has(ad) || !/^[a-z][\w.-]+$/.test(ad))) continue;
-    if (r.oge === 'ajan:general-purpose') continue;
+    if (r.oge === 'ajan:general-purpose' || r.oge === 'mcp:t3-code' || r.oge.includes('context-mode')) continue;
     if (!oturumlar.has(r.oturum)) oturumlar.set(r.oturum, new Set());
     oturumlar.get(r.oturum).add(r.oge);
   }
