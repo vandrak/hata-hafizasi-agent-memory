@@ -22,7 +22,7 @@
 - Eşleştirme, belirti ve sorguyu maskeleyerek karşılaştırır.
 - `kullanildi <id> tutmadi` artık tutmadı sayacını artırır; `alternatif` yeni çözüm için sayaçları sıfırlar.
 - Antigravity ve OpenCode için `YAZILMADI.md` yerine `README.md` ve örnek ayar dosyası; Cursor'da resmî belge okunamadığı için not güncellendi.
-- `ogrenen.js` yalnız Claude Code günlüklerini okuduğunu açıkça belirtir; araca özgü ayıklama kuralları kaldırıldı. `node ogrenen.js surum` eklendi.
+- `ogrenen.js` yalnız Claude Code günlüklerini okuduğunu açıkça belirtir. `node ogrenen.js surum` eklendi.
 - README'ler (TR/EN) yeniden yazıldı.
 
 ### Kaldırıldı
