@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 'use strict';
-// ogrenen.js: oturum kayitlarindan skill olcumu. Yalniz Node stdlib; ag ve model cagrisi yok.
-// Komutlar: tara | rapor [gun] | dersler [skill] | oneri [n] | kayit-adayi [gun]
+// ogrenen.js: Claude Code oturum gunluklerinden (~/.claude/projects) skill olcumu ve tekrar eden hatalar. Yalniz Claude Code
+// gunluklerini okur: Codex ve Gemini CLI gunluk dosyasi bicimi resmi belgede garanti edilmedigi icin desteklenmez.
+// Gunluk icerigi depoya yazilmaz; ozet ~/.claude/ogrenen altina gider. Yalniz Node stdlib; ag ve model cagrisi yok.
+// Komutlar: surum | tara | rapor [gun] | dersler [skill] | oneri [n] | kayit-adayi [gun]
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -9,7 +11,8 @@ const crypto = require('node:crypto');
 const { StringDecoder } = require('node:string_decoder');
 const { DatabaseSync } = require('node:sqlite');
 
-const SURUM = '2';
+const SURUM = '2'; // veritabani şeması
+const SURUM_NO = '1.0.0';
 const CLAUDE = path.join(os.homedir(), '.claude');
 const PROJELER = path.join(CLAUDE, 'projects');
 const OGRENEN = path.join(CLAUDE, 'ogrenen');
@@ -58,7 +61,7 @@ function alintisiz(p) {
 
 const sade = (s) => s.toLocaleLowerCase('tr').replace(/ı/g, 'i').normalize('NFD').replace(/\p{M}/gu, '');
 const DUZELTME = /\b(olmadi|olmamis|yanlis|duzelt)/;
-const OTOMATIK = /^(\[T3 Code:|\[Request interrupted|Caveat:|This session is being continued|<(?!pasted_content)[a-z][\w-]*[ >])/;
+const OTOMATIK = /^(\[Request interrupted|Caveat:|This session is being continued|<(?!pasted_content)[a-z][\w-]*[ >])/;
 
 // ---------- dosya okuma ----------
 function* satirlar(dosya) {
@@ -85,8 +88,7 @@ function jsonlBul(kok, liste = []) {
   try { girdiler = fs.readdirSync(kok, { withFileTypes: true }); } catch { return liste; }
   for (const g of girdiler) {
     const tam = path.join(kok, g.name);
-    // t3 baslik uretimi insan istemi degildir
-    if (g.isDirectory()) { if (!g.name.includes('t3-caches')) jsonlBul(tam, liste); }
+    if (g.isDirectory()) jsonlBul(tam, liste);
     else if (g.name.endsWith('.jsonl')) liste.push(tam);
   }
   return liste;
@@ -100,7 +102,7 @@ function kuruluSkiller() {
 }
 
 // ---------- ayristirma ----------
-const ATLA = new Set(['cd', 'set', 'export', 'rtk', 'proxy', 'sudo', 'time', 'timeout', 'env', 'call', '&', '{', '(']);
+const ATLA = new Set(['cd', 'set', 'export', 'proxy', 'sudo', 'time', 'timeout', 'env', 'call', '&', '{', '(']);
 function komutAdi(komut) {
   for (const parca of String(komut).split(/\n|&&|;|\|\|?/)) {
     for (let s of parca.trim().split(/\s+/)) {
@@ -132,7 +134,6 @@ function ayristir(dosya, skiller) {
   let proje = '';
   let acik = null;
   let satirNo = 0;
-  let otomatikOturum = false;
 
   const kapat = () => {
     if (!acik) return;
@@ -203,7 +204,6 @@ function ayristir(dosya, skiller) {
       if (skiller.has(ad)) ac(ad, 'slash', ts);
       continue;
     }
-    if (ham.startsWith('[T3 Code:')) otomatikOturum = true;
     if (OTOMATIK.test(ham)) continue;
 
     const kul = kullaniciMetni(ham);
@@ -216,7 +216,7 @@ function ayristir(dosya, skiller) {
       }
       kapat();
     }
-    if (!otomatikOturum && metin && istemler.length < 3) {
+    if (metin && istemler.length < 3) {
       istemler.push({ oturum, ts, proje, sira: istemler.length, metin: kirp(metin, 300) });
     }
   }
@@ -453,7 +453,7 @@ function aracKaliplari(satirlarDb) {
   for (const r of satirlarDb) {
     const ad = r.oge.slice(r.oge.indexOf(':') + 1);
     if (r.oge.startsWith('bash:') && (GENEL_ARAC.has(ad) || !/^[a-z][\w.-]+$/.test(ad))) continue;
-    if (r.oge === 'ajan:general-purpose' || r.oge === 'mcp:t3-code' || r.oge.includes('context-mode')) continue;
+    if (r.oge === 'ajan:general-purpose') continue;
     if (!oturumlar.has(r.oturum)) oturumlar.set(r.oturum, new Set());
     oturumlar.get(r.oturum).add(r.oge);
   }
@@ -492,7 +492,7 @@ function oneri(n) {
   const istemSecim = istem.slice(0, n - aracPayi);
   const adaylar = [...istemSecim, ...arac.slice(0, n - istemSecim.length)];
   const govde = ['# Skill adayları (ogrenen.js oneri, ' + new Date().toLocaleDateString('sv-SE') + ')', '',
-    'Model çağrısız ön süzgeç: aynı tür istem ya da ayırt edici araç çifti ≥3 oturumda. Taslağı model yazar; kurulumdan önce skillspector + kullanıcı onayı.'];
+    'Model çağrısız ön süzgeç: aynı tür istem ya da ayırt edici araç çifti ≥3 oturumda. Taslağı model yazar; kurulumdan önce kullanıcı onayı.'];
   for (const a of adaylar) {
     govde.push('', `## [${a.tur}] ${gizle(a.ad)} — ${a.s.size} oturum`);
     for (const r of a.ornek) govde.push(`- [${r.ts.slice(0, 10)} ${r.proje}] ${kirp(r.metin, 120)}`);
@@ -587,6 +587,7 @@ function sayi(deger, varsayilan) {
 }
 
 function ana([komut, arg]) {
+  if (komut === 'surum') return console.log(SURUM_NO);
   if (komut === 'tara') return tara();
   if (komut === 'rapor') return rapor(sayi(arg, 30));
   if (komut === 'dersler') return dersler(arg);

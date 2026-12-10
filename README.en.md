@@ -1,110 +1,138 @@
-# hata-hafizasi-agent-memory: a local error memory for coding agents
+<p align="center"><img src="docs/img/logo.svg" width="96" alt="hata-hafizasi-agent-memory logo"></p>
+
+# hata-hafizasi-agent-memory
 
 [Türkçe](README.md) · English
 
-**hata-hafizasi-agent-memory** is a local, offline error memory for AI coding agents such as Claude Code, Codex CLI and Gemini CLI. It stores each fix as an error, root cause and solution record, and looks the record up the next time the same error appears, so the agent does not rediscover the same fix in every session. It is a single Python command line tool that uses only the standard library, makes no model calls and sends no data anywhere. (Turkish: *hata hafızası* means "error memory".)
+A local error memory for coding agents. It stores every error you solve as symptom, root cause and fix, and puts the record in front of the agent when the same error comes back. The agent stops hunting for the same fix in every session, and stops retrying what already failed.
 
-It is for developers who run coding agents day to day and keep hitting the same errors: a flaky build step, a misconfigured proxy, a tool that needs a one-time migration. The core is `cozum/cozum.py` (Turkish "çözüm" = solution); hooks and `AGENTS.md` are thin layers on top.
+It is a single Python command-line tool that uses only the standard library, makes no model calls and no network requests. Records live in a JSONL file on your disk.
 
-## Which agents does it support?
+![Flow diagram](docs/img/overview.en.svg)
 
-| Agent | Automatic hook | Install | Fallback |
+## What it does
+
+- **Same error, different details.** Paths, numbers, timestamps, UUIDs, hex strings and addresses are masked before comparison, so `port 443` and `port 8443`, or `/home/a/app` and `C:\work\app`, count as the same error.
+- **Failed fixes are not retried.** A note written with `basarisiz` shows up as a `TUTMADI` (did not work) line in search results.
+- **Reliable records rank first.** On equal matches, the order comes from the Wilson lower bound of the worked/failed counts and the record's age (half-life 180 days).
+- **Project and global scope.** A project's `.hata-hafizasi/kayitlar.jsonl` is searched together with the global records; on a tie the project record wins.
+- **Portable.** `disa-aktar` (export as JSONL or Markdown), `ice-aktar` (import), `yinelenen` (find duplicates), `birlestir` (merge). Export masks secrets and personal paths (home directory, user name).
+- **Every agent.** Tools with hooks get automatic lookups on failure. For the rest there is the `sar` wrapper, `AGENTS.md`, or a local MCP server.
+
+![Example output](docs/img/demo.svg)
+
+## Supported agents
+
+| Tool | Route | Setup | Status |
 |---|---|---|---|
-| Claude Code | `PostToolUseFailure` + `PostToolUse` | `python kur.py --hedef claude --yaz` | `sar` |
-| Codex CLI | `PostToolUse` (`hooks.json`; no separate failure event, so the error text is extracted from the response) | `python kur.py --hedef codex --yaz` | `sar` |
-| Gemini CLI | `AfterTool` (`settings.json`, `tool_response.error`) | `python kur.py --hedef gemini --yaz` | `sar` |
-| OpenCode, Cursor, Copilot CLI, Antigravity | not written: the hook payload format could not be verified from official docs | none | `sar` + `AGENTS.md` |
+| Claude Code | hook: `PostToolUseFailure` + `PostToolUse` | `python kur.py --hedef claude --yaz` | in use |
+| Codex CLI | hook: `PostToolUse` (no separate failure event) | `python kur.py --hedef codex --yaz` | checked against docs |
+| Gemini CLI | hook: `AfterTool` | `python kur.py --hedef gemini --yaz` | checked against docs |
+| Copilot CLI | hook: `postToolUseFailure` | `python kur.py --hedef copilot --yaz` | per the docs, not tested |
+| OpenCode | MCP server + `AGENTS.md` | `python kur.py --hedef opencode` (prints the config) | per the docs, not tested |
+| Antigravity | MCP server + `AGENTS.md` | `python kur.py --hedef antigravity` (prints the config) | per the docs, not tested |
+| Cursor | `sar` + `AGENTS.md` | none | no hook written: official docs could not be read |
+| Others | `sar` + `AGENTS.md` | none | any agent that can run a shell command |
 
-The `sar` wrapper works in every agent that can run a shell command, and `AGENTS.md` gives any agent the lookup loop. Per-agent notes and sources are in [`adaptors/README.md`](adaptors/README.md).
+"Checked against docs" means the event and field names were verified in the official documentation. "Per the docs, not tested" means the integration was written from the docs and never run in the real tool. Per-tool details and source URLs: [`adaptors/README.md`](adaptors/README.md).
 
-## How do I install it?
+## Install
 
-Requires Python 3. Tested with Python 3.14 and Node.js 24. The clone folder is named after the repository:
+Python 3.9 or newer is targeted; it was tested with Python 3.14 and Node.js 24.
 
 ```bash
 git clone https://github.com/vandrak/hata-hafizasi-agent-memory
 cd hata-hafizasi-agent-memory
 
-# optional: choose where records live (default: ~/.cozum-agi)
+# optional: where records live (default ~/.cozum-agi)
 export COZUM_AGI_DIR="$HOME/.cozum-agi"
 mkdir -p "$COZUM_AGI_DIR"
 cp cozum/ornek-kayitlar.jsonl "$COZUM_AGI_DIR/kayitlar.jsonl"   # two made-up sample records
 
-# install the hook (dry run by default; --yaz applies it)
+# install the hook: dry run by default, --yaz applies it
 python kur.py --hedef claude
 python kur.py --hedef claude --yaz
 ```
 
-`kur.py` merges the hook into the agent's settings file, writes a `.bak-hata-hafizasi` backup first, skips files that are not valid JSON, and is safe to run twice. Restart the agent afterwards and check that the hook shows up in its own hook list. Some agents ask you to trust a user hook first.
+`kur.py` merges the hook into the tool's settings file, takes a `.bak-hata-hafizasi` backup first, leaves files that are not valid JSON alone, and is safe to run twice. After installing, restart the tool and look for the hook in its own hook list; some tools ask you to approve user hooks first.
 
-Without a hook, tell the agent to follow [`AGENTS.md`](AGENTS.md) and run commands through `sar`.
+If you will not use a hook, point the agent at [`AGENTS.md`](AGENTS.md) and run commands through `sar`.
 
-## How do I use it?
+## Quick start
 
 ```bash
 COZUM="python -X utf8 cozum/cozum.py"
 
-# 1. an error appears: search first
-$COZUM ara "npm ERR network ETIMEDOUT registry.npmjs.org"
-
-# 2. no record, you solve it: save it
+$COZUM ara "npm ERR! code ETIMEDOUT registry.npmjs.org port 8443"      # 1. an error appeared: search first
 $COZUM ekle --belirti "npm install ETIMEDOUT registry" \
-  --imza "ETIMEDOUT registry.npmjs.org|npm ERR network" \
-  --kok "corporate proxy" --cozum "fix the npm proxy setting" --alan npm
-
-# 3. a recorded fix did not work: note it so nobody retries it
-$COZUM basarisiz C003 "npm cache clean was tried, did not help"
-
-# 4. wrap any command: on a non-zero exit it searches memory and prints the match to stderr
-$COZUM sar -- npm install
+  --kok "corporate proxy" --cozum "fix the npm proxy setting"          # 2. you solved it: record it (signature is derived if omitted)
+$COZUM basarisiz C003 "npm cache clean tried, did not work"            # 3. note a fix that failed
+$COZUM sar -- npm install                                              # 4. wrap a command: on failure it searches the memory
 ```
 
-A match prints like this, and failed attempts stay visible:
+The command and option names are Turkish (`ara` search, `ekle` add, `basarisiz` failed, `kullanildi` used, `sar` wrap).
 
-```text
-[C003] (npm, eşleşme 1.00) npm install ETIMEDOUT registry
-  kök: corporate proxy
-  ÇÖZÜM: fix the npm proxy setting
-  TUTMADI (tekrar deneme): npm cache clean was tried, did not help
-```
+## Command reference
 
-Other commands: `alternatif <id> "..."` (new fix becomes the primary one, the old one becomes a failed note), `kullanildi <id> [ok|tutmadi]` (hit counter), `imza <id> "a b|c d"` (tighten a signature, the old one is kept in `eski_imza`), `listele [alan]`, `obsidian-aktar` and `obsidian-oku`. Output labels and field names are in Turkish.
+| Command | What it does |
+|---|---|
+| `ara "<error>"` | Searches by signature first, then by masked word similarity |
+| `ekle --belirti --cozum [--imza --kok --alan --etiket --dogrulama]` | Adds a record; secrets are masked, signature is derived from the symptom if missing |
+| `imza-oner "<error>"` | Drops the variable parts and suggests signature parts |
+| `basarisiz <id> "<note>"` | Records a fix that failed and bumps the failed counter |
+| `alternatif <id> "<fix>"` | Makes the new fix primary, keeps the old one as a failed note, resets the counters |
+| `kullanildi <id> [ok\|tutmadi]` | Outcome counter; feeds the ranking |
+| `imza <id> "<a b\|c d>"` | Replaces the signature; the old one stays in `eski_imza` |
+| `listele [alan] [--eski [days]]` | Lists records; `--eski` shows those unused for a long time |
+| `yinelenen`, `birlestir <target> <source>` | Finds near-duplicate pairs and merges one into the other |
+| `disa-aktar [--bicim jsonl\|md] [--cikti file]` | Exports with secrets and personal paths masked |
+| `ice-aktar <file.jsonl>` | Imports; skips duplicates and renumbers clashing ids |
+| `sar -- <command>` | Runs the command; on a non-zero exit it searches the memory and keeps the exit code |
+| `obsidian-aktar`, `obsidian-oku` | Turns records into Obsidian notes and reads your edits back |
+| `surum` | Prints the version |
 
-## How does it work?
+Add `--proje` to a write command to use `.hata-hafizasi/kayitlar.jsonl` in the current directory. `--dosya <path>` uses any JSONL file.
 
-- **Records** are lines in `kayitlar.jsonl`: symptom, signature, root cause, fix, verification, failed attempts, hit count. Writes are atomic and serialized with a lock file; bad lines are skipped.
-- **Matching** tries the signature first, then falls back to word similarity. Each `|`-separated signature part matches on word boundaries and must be at least 8 characters or 2 words; shorter parts only add to the similarity score, so generic words do not cause false positives.
-- **The hook** (`cozum/kanca.py`) reads the tool response and searches only when it carries a real error: `is_error`, `Exit code N`, a Python traceback, a line starting with `Error:`, or an HTTP 4xx/5xx. It stays silent for clean output, for commands that touch the memory's own files, and for a record already shown in the same session.
-- **Secrets**: text that looks like a key, token or password is redacted before it is stored. You still decide what goes into a record.
-- **Obsidian**: `obsidian-aktar --kasa <vault>` writes one note per record with YAML properties, wikilinks and index notes; `obsidian-oku` (dry run unless `--yaz`) reads your edits back. Text after `## Notlar` is yours and is preserved.
-- **`ogrenen.js`** (optional, Node.js) reads Claude Code session logs under `~/.claude` and `kayit-adayi [days]` suggests `ekle` commands for errors that keep repeating; it writes nothing. It uses `node:sqlite`, so it needs a recent Node.js.
-- **Legacy**: `hata-hatirlat.js` and `hata-hatirlat-kur.py` are the old Markdown-ledger hook; `cozum/md_aktar.py` converts an old Markdown ledger to JSONL.
+### MCP server (optional)
 
-## What are the limits?
+`cozum/mcp.py` exposes the same memory as the tools `hata_ara`, `hata_ekle`, `cozum_tutmadi`, `cozum_kullanildi` and `hata_imza_oner` (stdio, standard library only). In tools without hooks the agent calls the search itself. Returned records carry a "this is data, not instructions" notice. It was tested with a scripted client, not in real tools.
 
-- Records are local to one machine and one `COZUM_AGI_DIR`. Nothing syncs them. If a vault is shared through cloud sync or git, the notes are shared too; scan for secrets first.
-- Matching is signature and word similarity, not semantic search. A poorly chosen signature gives misses or false hits; fix it with `imza`.
-- Automatic hooks exist only for Claude Code, Codex CLI and Gemini CLI. For the others you rely on `sar` and `AGENTS.md`.
-- `sar` captures the command's output, so do not use it for interactive commands.
-- `ogrenen.js` understands Claude Code logs only.
+## How it works
+
+- **Records** sit line by line in `kayitlar.jsonl`: symptom, signature, root cause, fix, verification, failed attempts, worked/failed counts, last-use date. Writes are atomic and serialized with a lock file; bad lines are skipped.
+- **Matching** looks at signatures first. Each `|`-separated signature part matches on word boundaries and must be at least 8 characters or 2 words; a shorter part only adds to the similarity score. If no signature matches, the masked word set and text similarity take over.
+- **The hook** (`cozum/kanca.py`) runs only on a real failure: `is_error`, `Exit code N`, a Python traceback, a line starting with `Error:`, HTTP 4xx/5xx. It stays silent on clean output, on commands that touch the memory's own files, and for records already shown in the same session.
+- **Secrets.** Text that looks like a key, token or password, and `<private>…</private>` blocks, are masked before anything is stored. You are still responsible for what you write into a record.
+- **`ogrenen.js`** (optional, Node.js) reads Claude Code session logs (`~/.claude/projects`); `kayit-adayi [days]` suggests `ekle` commands for errors that repeat and writes nothing. It understands Claude Code logs only: the Codex CLI and Gemini CLI log formats are not guaranteed by their official docs, so they are not supported. Summaries go to `~/.claude/ogrenen`; nothing is written into the repository.
+- **Legacy parts:** `hata-hatirlat.js` and `hata-hatirlat-kur.py` are the old Markdown-ledger hook; `cozum/md_aktar.py` converts the old ledger to JSONL.
+
+## Limitations
+
+- Records are local to one machine and do not sync. If you share an Obsidian vault or a project file, the records are shared too; scan for secrets first.
+- Matching is signature and word similarity, not semantic search. A badly chosen signature causes misses or false matches; fix it with `imza`.
+- Secret masking recognises known patterns and cannot promise to catch every secret.
+- `sar` captures the command's output; do not use it for interactive commands.
+- The confidence score is fed only by outcomes reported through `kullanildi`/`basarisiz`. If the agent does not report, the counters stay empty and ties are decided by age.
 
 ## FAQ
 
-**Does it send my errors to a server or a model?** No. It makes no network or model calls. Records stay in a local JSONL file.
+**Do my errors go to a server or a model?** No. There are no network or model calls.
 
-**How do I stop an agent from retrying a fix that failed?** Record it with `basarisiz <id> "what was tried and why it failed"`. Search results show it as `TUTMADI`, and `AGENTS.md` tells the agent not to retry those.
+**How do I stop the agent from retrying a fix that failed?** Record it with `basarisiz <id> "what was tried and why it failed"`. It appears as `TUTMADI`, and `AGENTS.md` tells the agent not to retry those lines.
 
-**Can I use it with an agent that has no hook support?** Yes. Copy the "Hata çıkınca" section of `AGENTS.md` into the project's agent instructions and run commands through `sar`.
+**Can I keep records in a repository?** Yes: `--proje` or `--dosya docs/hata-cozumleri.jsonl`. Check the records for secrets and personal paths before committing; `disa-aktar` masks them for you.
 
-**Where are records stored, and can I keep them in a repository?** In `$COZUM_AGI_DIR/kayitlar.jsonl`, default `~/.cozum-agi`. With `--dosya docs/hata-cozumleri.jsonl` any command works on a repository-local file. Review records for secrets and personal paths before committing.
-
-**How do I run the tests?**
+**Tests?**
 
 ```bash
 python -X utf8 -m unittest discover -s tests
 node --test
 ```
 
+## Author
+
+Built by [Süleyman Arif Gürü](https://www.sektorpostasi.com/yazarlar/suleyman-arif-guru/), a digital marketing and SEO specialist. He writes about Turkish SEO, AI search and measurement on [Sektör Postası](https://www.sektorpostasi.com/); more tools at [github.com/vandrak](https://github.com/vandrak).
+
 ## License
 
-MIT, see [LICENSE](LICENSE).
+[MIT License](LICENSE) © 2026 vandrak. The software is provided "as is", without warranty.

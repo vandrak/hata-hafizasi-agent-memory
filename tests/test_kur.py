@@ -57,7 +57,7 @@ class KurTest(Taban):
         self.assertEqual(rc, 2)
         with open(yol, encoding="utf-8") as f:
             self.assertEqual(f.read(), "{bozuk")
-        for hedef in ("opencode", "cursor", "copilot", "agents"):
+        for hedef in ("opencode", "antigravity", "cursor", "agents"):
             rc, out = self.kur("--hedef", hedef, "--yaz")
             self.assertEqual(rc, 0)
             self.assertIn("sar", out)

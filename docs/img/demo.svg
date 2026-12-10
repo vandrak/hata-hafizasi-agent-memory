@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-label="cozum.py ara örnek çıktısı">
+  <style>text{font-family:Consolas,'Cascadia Mono','DejaVu Sans Mono',monospace;font-size:16px;fill:#e2e8f0}.p{fill:#38bdf8}.a{fill:#fbbf24}.g{fill:#94a3b8}.r{fill:#f87171}.o{fill:#4ade80}</style>
+  <rect width="960" height="400" rx="14" fill="#0f172a"/>
+  <rect width="960" height="40" rx="14" fill="#1e293b"/><rect y="26" width="960" height="14" fill="#1e293b"/>
+  <circle cx="26" cy="20" r="6" fill="#f87171"/><circle cx="48" cy="20" r="6" fill="#fbbf24"/><circle cx="70" cy="20" r="6" fill="#4ade80"/>
+  <text x="480" y="26" text-anchor="middle" class="g">cozum.py</text>
+  <text x="24" y="76"><tspan class="p">$</tspan> cozum.py ekle --belirti "npm ERR! code ETIMEDOUT registry.npmjs.org port 443" ...</text>
+  <text x="24" y="100" class="g">imza verilmedi, belirtiden türetildi: npm ERR! code ETIMEDOUT registry.npmjs.org port</text>
+  <text x="24" y="124" class="o">eklendi C001</text>
+  <text x="24" y="148"><tspan class="p">$</tspan> cozum.py kullanildi C001 ok</text>
+  <text x="24" y="172"><tspan class="p">$</tspan> cozum.py basarisiz C001 "npm cache clean denendi, tutmadı"</text>
+  <text x="24" y="212"><tspan class="p">$</tspan> cozum.py ara "npm ERR! code ETIMEDOUT registry.npmjs.org port 8443 at 14:02:11 (/srv/app)"</text>
+  <text x="24" y="244"><tspan class="a">[C001]</tspan> (npm, eşleşme 1.00, işe yaradı 1/tutmadı 1) npm ERR! code ETIMEDOUT ...</text>
+  <text x="24" y="268" class="g">  kök: kurumsal vekil sunucusu</text>
+  <text x="24" y="292"><tspan class="g">  ÇÖZÜM:</tspan> npm config set proxy ile vekili tanımla</text>
+  <text x="24" y="316"><tspan class="r">  TUTMADI (tekrar deneme):</tspan> npm cache clean denendi, tutmadı</text>
+  <text x="24" y="364" class="g">Port, saat ve yol farklı olsa da aynı kayıt bulundu: değişken parçalar maskelenir.</text>
+</svg>

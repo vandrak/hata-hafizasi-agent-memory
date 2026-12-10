@@ -18,7 +18,17 @@ Usage / Kullanim (python -X utf8 cozum.py ...):
   obsidian-aktar --kasa <folder> [--alt Hata-Hafizasi]    one .md note per record (YAML properties, wikilinks, MOC notes)
   obsidian-oku   --kasa <folder> [--alt ...] [--yaz]      take edits from the notes back (dry run unless --yaz)
   --dosya <path>                           (any command) use another JSONL, e.g. an in-repo docs/hata-cozumleri.jsonl; new ids follow its prefix / baska jsonl
-  listele [alan]                           list records / kayitlari listele
+  listele [alan] [--eski [gun]]            list records; --eski: not used/added for N days (default 180) / kayitlari listele
+  imza-oner "<hata metni>"                 suggest signature parts (paths, numbers, hex, uuid, time are masked)
+  kullanildi <id> ok|tutmadi               counts feed ranking: Wilson lower bound x age decay / siralama
+  disa-aktar [--bicim jsonl|md] [--cikti f]  export (secrets + home paths masked) / dışa aktar
+  ice-aktar <dosya.jsonl>                  import; duplicates (same normalized symptom) skipped, id clashes renumbered
+  yinelenen                                list near-duplicate record pairs / yinelenen kayit ciftleri
+  birlestir <hedef-id> <kaynak-id>         merge source into target (signatures, failed notes, counters)
+  surum                                    print version
+  --proje                                  (write commands) use the project file .hata-hafizasi/kayitlar.jsonl in the
+                                           current directory instead of the global one. `ara`/`sar`/hook search both;
+                                           project records win ties / proje kaydi esitlikte one gecer
 
 Signature rule / Imza kurali: each `|` part matches on word boundaries and must be >= 8 chars or >= 2 words;
 shorter parts only add to the similarity score. / Daha kisa parca yalniz benzerlik puanina katki verir.
@@ -29,8 +39,31 @@ serialized with a lock file; secret-looking text is redacted before it is stored
 import contextlib, json, os, re, shutil, subprocess, sys, time, datetime as dt, tempfile
 from difflib import SequenceMatcher
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import normal, yonet
+
+__version__ = "1.0.0"
+
 D = os.environ.get("COZUM_AGI_DIR") or os.path.join(os.path.expanduser("~"), ".cozum-agi")
 F = os.path.join(D, "kayitlar.jsonl")
+PROJE_YOLU = os.path.join(".hata-hafizasi", "kayitlar.jsonl")
+BIRLESIK = True  # --dosya / --proje verilince yalnız F okunur
+
+
+def proje_dosyasi(bas=None):
+    """Çalışma dizininden yukarı doğru `.hata-hafizasi/kayitlar.jsonl` arar (COZUM_PROJE_DOSYASI önceliklidir)."""
+    ortam = os.environ.get("COZUM_PROJE_DOSYASI")
+    if ortam:
+        return os.path.abspath(ortam) if os.path.exists(ortam) else None
+    d = os.path.abspath(bas or os.getcwd())
+    while True:
+        yol = os.path.join(d, PROJE_YOLU)
+        if os.path.isfile(yol):
+            return yol
+        ust = os.path.dirname(d)
+        if ust == d:
+            return None
+        d = ust
 TR = str.maketrans("çğıöşüâîÇĞİÖŞÜ", "cgiosuaicgiosu")
 SIR_YERI = "***REDACTED***"
 
@@ -39,11 +72,12 @@ def norm(s):
     return re.sub(r"\s+", " ", (s or "").translate(TR).lower()).strip()
 
 
-def oku():
+def oku(yol=None):
     """JSONL'u okur. BOM'u, bozuk satırı ve sözlük olmayan satırı atlar."""
+    yol = yol or F
     out = []
-    if os.path.exists(F):
-        with open(F, encoding="utf-8-sig", errors="replace") as f:
+    if os.path.exists(yol):
+        with open(yol, encoding="utf-8-sig", errors="replace") as f:
             for ln in f:
                 ln = ln.strip()
                 if not ln:
@@ -55,6 +89,15 @@ def oku():
                 if isinstance(k, dict):
                     out.append(k)
     return out
+
+
+def oku_tum():
+    """Arama için: genel dosya + (varsa) proje dosyası. Proje kayıtları `_kapsam: proje` taşır (diske yazılmaz)."""
+    ks = oku()
+    pf = proje_dosyasi() if BIRLESIK else None
+    if pf and os.path.abspath(pf) != os.path.abspath(F):
+        ks += [dict(k, _kapsam="proje") for k in oku(pf)]
+    return ks
 
 
 def yaz(kayitlar):
@@ -114,7 +157,7 @@ SIR = [
 ]
 
 
-PRIVATE = re.compile(r"<private>[\s\S]*?(?:</private>|$)", re.I)  # claude-mem'deki <private> blok kuralı
+PRIVATE = re.compile(r"<private>[\s\S]*?(?:</private>|$)", re.I)  # <private>...</private> arası kayda girmez
 
 
 def gizle(metin):
@@ -143,7 +186,8 @@ def kayit_gizle(k):
 
 
 def kelimeler(s):
-    return {w for w in re.split(r"[^a-z0-9_]+", norm(s)) if len(w) > 2}
+    """Yol/sayı/hex gibi değişken parçalar maskelendikten sonra sözcük kümesi."""
+    return {w for w in re.split(r"[^a-z0-9_]+", norm(normal.yer_tutucusuz(normal.maskele(s)))) if len(w) > 2}
 
 
 def etiket_metin(k):
@@ -152,14 +196,18 @@ def etiket_metin(k):
     return " ".join(str(x) for x in e) if isinstance(e, list) else str(e or "")
 
 
-def yeni_id(ks):
-    """Dosyadaki en sık id önekini (C/SPA/AK/MRK...) izler; boşsa C."""
+def _proje_dosyasi_mi():
+    return os.path.normpath(F).endswith(os.path.normpath(PROJE_YOLU))
+
+
+def yeni_id(ks, varsayilan="C"):
+    """Dosyadaki en sık id önekini (C/SPA/AK/MRK...) izler; boşsa C (proje dosyasında P)."""
     sayac = {}
     for k in ks:
         m = re.match(r"^([A-Za-z]+)-?(\d+)$", str(k.get("id", "")))
         if m:
             sayac.setdefault(m.group(1), []).append(int(m.group(2)))
-    pre = max(sayac, key=lambda x: len(sayac[x])) if sayac else "C"
+    pre = max(sayac, key=lambda x: len(sayac[x])) if sayac else varsayilan
     return f"{pre}{max(sayac.get(pre, [0])) + 1:03d}"
 
 
@@ -189,16 +237,25 @@ def puanla(k, metin):
     if not a or not b:
         return 0.0
     j = len(a & b) / len(a | b)
-    return max(j, SequenceMatcher(None, n[:300], norm(str(k.get("belirti", "")))[:300]).ratio() * 0.6)
+    nm = norm(normal.maskele(metin))
+    bm = norm(normal.maskele(str(k.get("belirti", ""))))
+    return max(j, SequenceMatcher(None, nm[:300], bm[:300]).ratio() * 0.6)
 
 
 def ara(metin, esik=0.34, en_cok=3):
-    r = sorted(((puanla(k, metin), k) for k in oku()), key=lambda x: -x[0])
+    """Önce eşleşme puanı (2 hane), eşitlikte proje kaydı, sonra güven (Wilson x yaşlanma)."""
+    r = sorted(((puanla(k, metin), k) for k in oku_tum()),
+               key=lambda x: (-round(x[0], 2), x[1].get("_kapsam") != "proje", -yonet.guven(x[1])))
     return [(p, k) for p, k in r if p >= esik][:en_cok]
 
 
 def bicim(p, k):
-    s = f"[{k.get('id', '?')}] ({k.get('alan','genel')}, eşleşme {p:.2f}) {k.get('belirti', '')}\n  kök: {k.get('kok','')}\n  ÇÖZÜM: {k.get('cozum', '')}"
+    ek = ""
+    if k.get("isabet") or k.get("tutmadi"):
+        ek += f", işe yaradı {int(k.get('isabet') or 0)}/tutmadı {int(k.get('tutmadi') or 0)}"
+    if k.get("_kapsam") == "proje":
+        ek += ", proje"
+    s = f"[{k.get('id', '?')}] ({k.get('alan','genel')}, eşleşme {p:.2f}{ek}) {k.get('belirti', '')}\n  kök: {k.get('kok','')}\n  ÇÖZÜM: {k.get('cozum', '')}"
     if k.get("dogrulama"):
         s += f"\n  doğrula: {k['dogrulama']}"
     for b in k.get("basarisiz", []):
@@ -250,14 +307,19 @@ def main(a):
     if not a:
         print(__doc__)
         return 0
-    global F
+    global F, BIRLESIK
     a = list(a)
+    if "--proje" in a:
+        a.remove("--proje")
+        F = proje_dosyasi() or os.path.abspath(PROJE_YOLU)
+        BIRLESIK = False
     if "--dosya" in a:
         i = a.index("--dosya")
         if i + 1 >= len(a):
             print("--dosya <yol> gerekli")
             return 2
         F = os.path.abspath(a[i + 1])
+        BIRLESIK = False
         del a[i:i + 2]
         if not a:
             print(__doc__)
@@ -275,11 +337,64 @@ def main(a):
             print("kullanım: cozum.py sar -- <komut ...>")
             return 2
         return sar(komut)
+    if cmd == "surum":
+        print(__version__)
+        return 0
+    if cmd == "imza-oner":
+        oneri = normal.imza_oner(" ".join(a[1:]))
+        print("\n".join(oneri) or "uygun parça yok (>= 8 karakter, değişken parçalar dışında)")
+        return 0
     if cmd == "listele":
-        ks = oku()
-        for k in ks:
-            if len(a) < 2 or k.get("alan") == a[1]:
-                print(f"{k.get('id')} [{k.get('alan')}] {str(k.get('belirti', ''))[:110]}")
+        eski = None
+        if "--eski" in a:
+            i = a.index("--eski")
+            eski = 180
+            if i + 1 < len(a) and a[i + 1].isdigit():
+                eski = int(a[i + 1])
+                del a[i + 1]
+            del a[i]
+        for k in oku_tum():
+            if len(a) >= 2 and k.get("alan") != a[1]:
+                continue
+            if eski is not None and not yonet.eski_mi(k, eski):
+                continue
+            gun = yonet.yas_gun(k)
+            ek = f" ({gun} gün)" if eski is not None and gun is not None else ""
+            print(f"{k.get('id')} [{k.get('alan')}] {str(k.get('belirti', ''))[:110]}{ek}")
+        return 0
+    if cmd == "disa-aktar":
+        o = secenekler(a)
+        fmt = o.get("bicim", "jsonl")
+        if fmt not in ("jsonl", "md"):
+            print("--bicim jsonl|md")
+            return 2
+
+        def temizle(k):
+            k = json.loads(json.dumps(k, ensure_ascii=False))
+            k.pop("_kapsam", None)
+            kayit_gizle(k)
+            for alan in ("belirti", "imza", "kok", "cozum", "dogrulama"):
+                if isinstance(k.get(alan), str):
+                    k[alan] = normal.kisisel_yol_gizle(k[alan])
+            for b in k.get("basarisiz") or []:
+                if isinstance(b, dict) and isinstance(b.get("not"), str):
+                    b["not"] = normal.kisisel_yol_gizle(b["not"])
+            return k
+        ks = oku_tum()
+        metin = (yonet.disa_jsonl if fmt == "jsonl" else yonet.disa_md)(ks, temizle)
+        if o.get("cikti") and o["cikti"] != "-":
+            with open(o["cikti"], "w", encoding="utf-8", newline="\n") as f:
+                f.write(metin)
+            print(f"disa-aktar: {len(ks)} kayıt -> {o['cikti']}")
+        else:
+            sys.stdout.write(metin)
+        return 0
+    if cmd == "yinelenen":
+        cift = yonet.yinelenenler(oku_tum(), norm, normal.maskele, normal.yer_tutucusuz)
+        for s, x, y in cift:
+            print(f"{x} ~ {y} (benzerlik {s:.2f})  birleştirmek için: cozum.py birlestir {x} {y}")
+        if not cift:
+            print("yinelenen aday yok")
         return 0
     if cmd in ("obsidian-aktar", "obsidian-oku"):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -303,7 +418,7 @@ def main(a):
             elif any(s.startswith("uygulandı") for s in rapor):
                 print("(kuru çalışma: --yaz ile uygulanır)")
         return 0
-    if cmd not in ("ekle", "imza", "basarisiz", "alternatif", "kullanildi"):
+    if cmd not in ("ekle", "imza", "basarisiz", "alternatif", "kullanildi", "ice-aktar", "birlestir"):
         print(__doc__)
         return 2
     try:
@@ -316,6 +431,32 @@ def main(a):
 
 def degistir(cmd, a):
     ks = oku()
+    if cmd == "ice-aktar":
+        if len(a) < 2 or not os.path.isfile(a[1]):
+            print("kullanım: cozum.py ice-aktar <dosya.jsonl>")
+            return 2
+        gelen = []
+        with open(a[1], encoding="utf-8-sig", errors="replace") as f:
+            for ln in f:
+                with contextlib.suppress(ValueError):
+                    k = json.loads(ln)
+                    if isinstance(k, dict):
+                        gelen.append(k)
+        e, at, ck = yonet.ice_al(ks, gelen, kayit_gizle, norm, normal.maskele, yeni_id)
+        yaz(ks)
+        print(f"ice-aktar: {e} eklendi, {at} atlandı (yinelenen ya da eksik alan), {ck} kaydın id'si çakıştığı için yeniden numaralandı")
+        return 0
+    if cmd == "birlestir" and len(a) >= 3:
+        hedef = next((x for x in ks if x.get("id") == a[1]), None)
+        kaynak = next((x for x in ks if x.get("id") == a[2]), None)
+        if not hedef or not kaynak or hedef is kaynak:
+            print("kayıt yok ya da aynı kayıt")
+            return 2
+        yonet.birlestir(hedef, kaynak)
+        ks.remove(kaynak)
+        yaz(ks)
+        print(f"birleştirildi: {a[2]} -> {a[1]}")
+        return 0
     if cmd == "ekle":
         o = secenekler(a)
         for z in ("belirti", "cozum"):
@@ -326,7 +467,12 @@ def degistir(cmd, a):
         if kisa:
             print(f"imza reddedildi: çok kısa/genel parça {kisa} — >= 8 karakter ya da >= 2 sözcük kullan")
             return 2
-        k = {"id": yeni_id(ks), "tarih": dt.date.today().isoformat(), "alan": o.get("alan", "genel"),
+        if not o.get("imza"):
+            oneri = normal.imza_oner(o["belirti"], en_cok=2)
+            if oneri:
+                o["imza"] = "|".join(oneri)
+                print(f"imza verilmedi, belirtiden türetildi: {o['imza']}")
+        k = {"id": yeni_id(ks, "P" if _proje_dosyasi_mi() else "C"), "tarih": dt.date.today().isoformat(), "alan": o.get("alan", "genel"),
              "belirti": o["belirti"], "imza": o.get("imza", ""), "kok": o.get("kok", ""), "cozum": o["cozum"],
              "dogrulama": o.get("dogrulama", ""), "etiket": o.get("etiket", ""), "basarisiz": [], "isabet": 0}
         gizlenen = kayit_gizle(k)
@@ -363,11 +509,19 @@ def degistir(cmd, a):
         not_ = gizle(" ".join(a[2:]))
         if cmd == "basarisiz":
             k.setdefault("basarisiz", []).append({"tarih": dt.date.today().isoformat(), "not": not_})
+            k["tutmadi"] = int(k.get("tutmadi") or 0) + 1
         elif cmd == "alternatif":
             k.setdefault("basarisiz", []).append({"tarih": dt.date.today().isoformat(), "not": "eski çözüm: " + str(k.get("cozum", ""))})
             k["cozum"] = not_
+            k["isabet"], k["tutmadi"] = 0, 0  # yeni çözüm sıfırdan ölçülür
         else:
-            k["isabet"] = k.get("isabet", 0) + (1 if not_ != "tutmadi" else 0)
+            if not_.strip().lower() == "tutmadi":
+                k["tutmadi"] = int(k.get("tutmadi") or 0) + 1
+            else:
+                k["isabet"] = int(k.get("isabet") or 0) + 1
+            k["son_kullanim"] = dt.date.today().isoformat()
+        if cmd in ("basarisiz", "alternatif"):
+            k["son_kullanim"] = dt.date.today().isoformat()
         yaz(ks)
         print("güncellendi", k["id"])
         return 0

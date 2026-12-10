@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "hata-hafizasi": {
+      "command": "python",
+      "args": ["-X", "utf8", "<DEPO>/cozum/mcp.py"]
+    }
+  }
+}

@@ -54,7 +54,6 @@ test('oneri tekrarlayan istemi bulur, örneği 120 karakterde keser, parolayı g
   const uzun = ' ayrıntı'.repeat(40);
   ['ocak', 'mart', 'nisan'].forEach((ay, i) => yaz('o' + i, [kullanici(`bülten duyurusu hazırla ${ay} parola=gizli123${uzun}`)]));
   for (let i = 0; i < 6; i++) yaz('x' + i, [kullanici(`farklı konu numara${i} kelime${i}`)]);
-  yaz('t3', [kullanici('[T3 Code: the agent] bülten duyurusu hazırla')]);
   kos('tara');
   const cikti = kos('oneri', '6');
   assert.match(cikti, /\[istem\] .*(bulten|duyuru).* — 3 oturum/);

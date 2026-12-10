@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "postToolUseFailure": [
+      {
+        "type": "command",
+        "bash": "\"python\" -X utf8 \"<DEPO>/cozum/kanca.py\" --copilot",
+        "powershell": "& \"python\" -X utf8 \"<DEPO>/cozum/kanca.py\" --copilot",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

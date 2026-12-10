@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="hata-hafizasi-agent-memory">
+  <rect width="128" height="128" rx="28" fill="#0f172a"/>
+  <path d="M64 24a40 40 0 1 1-28.3 11.7" fill="none" stroke="#38bdf8" stroke-width="8" stroke-linecap="round"/>
+  <path d="M30 22l6 16 16-6" fill="none" stroke="#38bdf8" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M46 66l13 13 24-28" fill="none" stroke="#fbbf24" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

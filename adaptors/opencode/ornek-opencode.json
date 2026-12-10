@@ -1,0 +1,10 @@
+{
+  "mcp": {
+    "servers": {
+      "hata-hafizasi": {
+        "type": "local",
+        "command": ["python", "-X", "utf8", "<DEPO>/cozum/mcp.py"]
+      }
+    }
+  }
+}
