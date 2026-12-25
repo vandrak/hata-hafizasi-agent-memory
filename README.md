@@ -1,5 +1,7 @@
 <p align="center"><img src="docs/img/logo.svg" width="96" alt="hata-hafizasi-agent-memory logosu"></p>
 
+![Python stdlib](https://img.shields.io/badge/python-3.9%2B%20stdlib-3776AB) ![SQLite FTS5](https://img.shields.io/badge/search-SQLite%20FTS5%2FBM25-003B57) [![Release](https://img.shields.io/github/v/release/vandrak/hata-hafizasi-agent-memory)](https://github.com/vandrak/hata-hafizasi-agent-memory/releases) ![License](https://img.shields.io/badge/license-MIT-green)
+
 # hata-hafizasi-agent-memory
 
 Türkçe · [English](README.en.md)
@@ -68,13 +70,36 @@ $COZUM ekle --belirti "npm install ETIMEDOUT registry" \
   --kok "kurumsal vekil sunucusu" --cozum "npm proxy ayarını düzelt"   # 2. çözdün: kaydet (imza boşsa belirtiden türetilir)
 $COZUM basarisiz C003 "npm cache clean denendi, tutmadı"               # 3. tutmayan çözümü not et
 $COZUM sar -- npm install                                              # 4. komutu sar: hata çıkarsa hafızada arar
+$COZUM ara --json "EADDRINUSE address already in use"                  # makine-okur JSON çıktı
+$COZUM istatistik                                                      # kayıt özeti, en sık vuranlar, bayatlar
+$COZUM istatistik --json                                               # aynı özet JSON olarak
 ```
+
+## SQLite FTS5/BM25 yan indeksi
+
+Arama, JSONL dosyasının yanındaki türetilmiş `.kayitlar.fts.sqlite` indeksini kullanır (`cozum/indeks.py`, SQLite FTS5 + BM25). Tek doğruluk kaynağı `kayitlar.jsonl` olarak kalır; indeks JSONL değişince ilk aramada otomatik yeniden kurulur. Adaylar kesin imza eşleşmeleriyle birleştirilir; FTS5 derlemede yoksa araç sessizce lineer taramaya düşer.
+
+```bash
+$COZUM ara --json "<hata>"
+$COZUM istatistik [--json]
+```
+
+`ara --json` her sonuç için `id`, `puan`, `kapsam`, `cozum` ve `basarisiz` alanlarını döndürür. `istatistik` toplam kaydı, alan/kapsam dağılımını, en sık vuran 5 kaydı, 180+ gün bayatları ve düşük Wilson puanlıları gösterir; `--json` aynı veriyi makine-okur biçimde verir.
+
+Ölçüm (`tests/test_indeks.py`, 1000 sentetik kayıt, p50 gecikme):
+
+| Yol | p50 gecikme | Hızlanma |
+|---|---|---|
+| JSONL tarama (lineer) | 127.78 ms | 1.0x |
+| SQLite FTS5/BM25 | 4.22 ms | 30.3x |
+
+![FTS5 arama karşılaştırması: JSONL tarama 127.78 ms, SQLite FTS5 4.22 ms, 30.3x, n=1000](docs/img/benchmark-fts5.svg)
 
 ## Komut referansı
 
 | Komut | Ne yapar |
 |---|---|
-| `ara "<hata>"` | Önce imzaya, sonra maskelenmiş sözcük benzerliğine göre arar |
+| `ara [--json] "<hata>"` | Önce imzaya, sonra FTS5 BM25 ilk 15 aday ve maskelenmiş sözcük benzerliğine göre arar; `--json` makine-okur çıktı verir |
 | `ekle --belirti --cozum [--imza --kok --alan --etiket --dogrulama]` | Kayıt ekler; sırlar gizlenir, imza yoksa belirtiden türetilir |
 | `imza-oner "<hata>"` | Değişken parçaları atıp imza önerir |
 | `basarisiz <id> "<not>"` | Tutmayan çözümü kaydeder, tutmadı sayacını artırır |
@@ -85,6 +110,7 @@ $COZUM sar -- npm install                                              # 4. komu
 | `yinelenen`, `birlestir <hedef> <kaynak>` | Benzer kayıt çiftlerini bulur, birini ötekine katar |
 | `disa-aktar [--bicim jsonl\|md] [--cikti dosya]` | Sırları ve kişisel yolları gizleyerek dışa aktarır |
 | `ice-aktar <dosya.jsonl>` | İçe aktarır; yinelenenleri atlar, çakışan id'leri yeniden numaralar |
+| `istatistik [--json]` | Kayıt sayıları, alan/kapsam dağılımı, en sık vuran 5 kayıt, bayat ve düşük Wilson puanlı kayıtlar |
 | `sar -- <komut>` | Komutu çalıştırır; sıfır dışı çıkışta hafızada arar, çıkış kodunu korur |
 | `obsidian-aktar`, `obsidian-oku` | Kayıtları Obsidian notlarına çevirir, düzenlemeleri geri alır |
 | `surum` | Sürümü yazar |
@@ -97,6 +123,7 @@ Yazma komutlarına `--proje` eklenirse kayıt, çalışma dizinindeki `.hata-haf
 
 ## Nasıl çalışır?
 
+- **Arama** iki katmanlıdır: JSONL yanındaki SQLite FTS5/BM25 yan indeksi (`cozum/indeks.py`, otomatik senkronize) kesin imza ve ilk 15 adayı üretir, ardından maskelenmiş sözcük benzerliği puanlamayı tamamlar.
 - **Kayıtlar** `kayitlar.jsonl` içinde satır satır durur: belirti, imza, kök neden, çözüm, doğrulama, tutmayan denemeler, işe yaradı/tutmadı sayıları, son kullanım tarihi. Yazım atomiktir ve kilit dosyasıyla sıraya girer; bozuk satırlar atlanır.
 - **Eşleştirme** önce imzaya bakar. `|` ile ayrılan her imza parçası kelime sınırıyla eşleşir ve en az 8 karakter ya da 2 sözcük olmalıdır; daha kısa parça yalnız benzerlik puanına katkı verir. İmza tutmazsa maskelenmiş sözcük kümesi ve metin benzerliği devreye girer.
 - **Kanca** (`cozum/kanca.py`) yalnız gerçek hatada çalışır: `is_error`, `Exit code N`, Python Traceback, satır başında `Error:`, HTTP 4xx/5xx. Hatasız çıktıda, hafızanın kendi dosyalarına bakan komutlarda ve aynı oturumda gösterilmiş kayıtta sessiz kalır.
@@ -123,8 +150,8 @@ Yazma komutlarına `--proje` eklenirse kayıt, çalışma dizinindeki `.hata-haf
 **Testler?**
 
 ```bash
-python -X utf8 -m unittest discover -s tests
-node --test
+python -X utf8 -m unittest discover -s tests   # 54 test
+node --test                                     # 8 test
 ```
 
 ## Diğer araçlar

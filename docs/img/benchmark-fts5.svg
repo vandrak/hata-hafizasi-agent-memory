@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 380" width="880" height="380" role="img" aria-label="Arama gecikmesi: JSONL tarama 127.78 ms, SQLite FTS5 4.22 ms, 30.3x daha hızlı, n=1000">
+  <style>
+    text{font-family:'Segoe UI',Helvetica,Arial,sans-serif;fill:#0f172a}
+    .bg{fill:#f8fafc}.card{fill:#ffffff;stroke:#e2e8f0}
+    .title{font-size:24px;font-weight:700}.sub{font-size:14px;fill:#475569}
+    .lbl{font-size:16px;font-weight:600}.val{font-size:17px;font-weight:700}
+    .foot{font-size:12px;fill:#475569}
+    .track{fill:#e2e8f0}.b-jsonl{fill:#94a3b8}.b-fts{fill:#0284c7}
+    .badge{fill:#0284c7}.badge-t{fill:#ffffff;font-size:14px;font-weight:700}
+    @media (prefers-color-scheme: dark){
+      text{fill:#e2e8f0}.bg{fill:#0f172a}.card{fill:#111c31;stroke:#1e293b}
+      .sub,.foot{fill:#94a3b8}.track{fill:#1e293b}
+      .b-jsonl{fill:#64748b}.b-fts{fill:#38bdf8}
+      .badge{fill:#0ea5e9}.badge-t{fill:#082f49}
+    }
+  </style>
+  <rect width="880" height="380" class="bg"/>
+  <rect x="20" y="18" width="840" height="344" rx="16" class="card"/>
+  <text x="48" y="62" class="title">Arama gecikmesi (p50, n=1000)</text>
+  <text x="48" y="88" class="sub">JSONL tarama vs SQLite FTS5/BM25 · düşük daha iyi</text>
+  <rect x="704" y="36" width="128" height="38" rx="19" class="badge"/>
+  <text x="768" y="61" class="badge-t" text-anchor="middle">30.3x hızlı</text>
+
+  <text x="48" y="150" class="lbl">JSONL tarama</text>
+  <rect x="48" y="164" width="560" height="36" rx="6" class="track"/>
+  <rect x="48" y="164" width="560" height="36" rx="6" class="b-jsonl"/>
+  <text x="622" y="188" class="val">127.78 ms</text>
+
+  <text x="48" y="250" class="lbl">SQLite FTS5/BM25</text>
+  <rect x="48" y="264" width="560" height="36" rx="6" class="track"/>
+  <rect x="48" y="264" width="18.5" height="36" rx="4" class="b-fts"/>
+  <text x="79" y="288" class="val">4.22 ms</text>
+
+  <text x="48" y="342" class="foot">JSONL tek doğruluk kaynağı · .kayitlar.fts.sqlite otomatik senkron yan indeks · cozum/indeks.py</text>
+</svg>

@@ -1,5 +1,7 @@
 <p align="center"><img src="docs/img/logo.svg" width="96" alt="hata-hafizasi-agent-memory logo"></p>
 
+![Python stdlib](https://img.shields.io/badge/python-3.9%2B%20stdlib-3776AB) ![SQLite FTS5](https://img.shields.io/badge/search-SQLite%20FTS5%2FBM25-003B57) [![Release](https://img.shields.io/github/v/release/vandrak/hata-hafizasi-agent-memory)](https://github.com/vandrak/hata-hafizasi-agent-memory/releases) ![License](https://img.shields.io/badge/license-MIT-green)
+
 # hata-hafizasi-agent-memory
 
 [Türkçe](README.md) · English
@@ -68,7 +70,30 @@ $COZUM ekle --belirti "npm install ETIMEDOUT registry" \
   --kok "corporate proxy" --cozum "fix the npm proxy setting"          # 2. you solved it: record it (signature is derived if omitted)
 $COZUM basarisiz C003 "npm cache clean tried, did not work"            # 3. note a fix that failed
 $COZUM sar -- npm install                                              # 4. wrap a command: on failure it searches the memory
+$COZUM ara --json "EADDRINUSE address already in use"                  # machine-readable JSON output
+$COZUM istatistik                                                      # record summary, top hits, stale records
+$COZUM istatistik --json                                               # same summary as JSON
 ```
+
+## SQLite FTS5/BM25 side index
+
+Search uses the derived `.kayitlar.fts.sqlite` index next to the JSONL file (`cozum/indeks.py`, SQLite FTS5 + BM25). `kayitlar.jsonl` stays the single source of truth; when the JSONL changes, the index is rebuilt automatically on the next search. Candidates are merged with exact signature matches; if the SQLite build has no FTS5, the tool falls back to linear scan silently.
+
+```bash
+$COZUM ara --json "<error>"
+$COZUM istatistik [--json]
+```
+
+`ara --json` returns `id`, `puan`, `kapsam`, `cozum` and `basarisiz` per result. `istatistik` reports the total record count, field/scope breakdown, top 5 hits, records stale for 180+ days and low-Wilson records; `--json` returns the same data in machine-readable form.
+
+Measurement (`tests/test_indeks.py`, 1,000 synthetic records, p50 latency):
+
+| Path | p50 latency | Speedup |
+|---|---|---|
+| JSONL scan (linear) | 127.78 ms | 1.0x |
+| SQLite FTS5/BM25 | 4.22 ms | 30.3x |
+
+![FTS5 search comparison: JSONL scan 127.78 ms, SQLite FTS5 4.22 ms, 30.3x, n=1000](docs/img/benchmark-fts5.svg)
 
 The command and option names are Turkish (`ara` search, `ekle` add, `basarisiz` failed, `kullanildi` used, `sar` wrap).
 
@@ -76,7 +101,7 @@ The command and option names are Turkish (`ara` search, `ekle` add, `basarisiz` 
 
 | Command | What it does |
 |---|---|
-| `ara "<error>"` | Searches by signature first, then by masked word similarity |
+| `ara [--json] "<error>"` | Searches by signature first, then FTS5 BM25 top 15 candidates and masked word similarity; `--json` gives machine-readable output |
 | `ekle --belirti --cozum [--imza --kok --alan --etiket --dogrulama]` | Adds a record; secrets are masked, signature is derived from the symptom if missing |
 | `imza-oner "<error>"` | Drops the variable parts and suggests signature parts |
 | `basarisiz <id> "<note>"` | Records a fix that failed and bumps the failed counter |
@@ -87,6 +112,7 @@ The command and option names are Turkish (`ara` search, `ekle` add, `basarisiz` 
 | `yinelenen`, `birlestir <target> <source>` | Finds near-duplicate pairs and merges one into the other |
 | `disa-aktar [--bicim jsonl\|md] [--cikti file]` | Exports with secrets and personal paths masked |
 | `ice-aktar <file.jsonl>` | Imports; skips duplicates and renumbers clashing ids |
+| `istatistik [--json]` | Record counts, field/scope breakdown, top 5 hits, stale and low-Wilson records |
 | `sar -- <command>` | Runs the command; on a non-zero exit it searches the memory and keeps the exit code |
 | `obsidian-aktar`, `obsidian-oku` | Turns records into Obsidian notes and reads your edits back |
 | `surum` | Prints the version |
@@ -99,6 +125,7 @@ Add `--proje` to a write command to use `.hata-hafizasi/kayitlar.jsonl` in the c
 
 ## How it works
 
+- **Search** has two layers: the SQLite FTS5/BM25 side index next to the JSONL (`cozum/indeks.py`, synced automatically) produces exact signature matches and the top 15 candidates, then masked word similarity finishes the scoring.
 - **Records** sit line by line in `kayitlar.jsonl`: symptom, signature, root cause, fix, verification, failed attempts, worked/failed counts, last-use date. Writes are atomic and serialized with a lock file; bad lines are skipped.
 - **Matching** looks at signatures first. Each `|`-separated signature part matches on word boundaries and must be at least 8 characters or 2 words; a shorter part only adds to the similarity score. If no signature matches, the masked word set and text similarity take over.
 - **The hook** (`cozum/kanca.py`) runs only on a real failure: `is_error`, `Exit code N`, a Python traceback, a line starting with `Error:`, HTTP 4xx/5xx. It stays silent on clean output, on commands that touch the memory's own files, and for records already shown in the same session.
@@ -125,8 +152,8 @@ Add `--proje` to a write command to use `.hata-hafizasi/kayitlar.jsonl` in the c
 **Tests?**
 
 ```bash
-python -X utf8 -m unittest discover -s tests
-node --test
+python -X utf8 -m unittest discover -s tests   # 54 tests
+node --test                                     # 8 tests
 ```
 
 ## Other tools
