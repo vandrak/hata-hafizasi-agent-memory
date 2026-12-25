@@ -5,7 +5,9 @@ Tool-agnostic CLI (standard library only): works with any coding agent that can 
 Araçtan bağımsız CLI (yalnız standart kütüphane): kabuk komutu çalıştırabilen her ajanla kullanılır.
 
 Usage / Kullanim (python -X utf8 cozum.py ...):
-  ara "<error text / belirti>"            search: exact signature first, then word similarity / imza, sonra sozcuk benzerligi
+  ara [--json] "<error text / belirti>"   search: exact signature first, then FTS5 BM25 top-15 + word similarity
+                                          / imza, sonra FTS5 BM25 ilk 15 aday + sozcuk benzerligi; --json makine-okur
+  istatistik [--json]                     record counts, project/general split, top hits, stale and low-Wilson records
   ekle --belirti "..." --imza "a|b" --kok "..." --cozum "..." [--alan x] [--etiket a,b] [--dogrulama "..."]
                                           add a record / kayit ekle (secrets are redacted / sirlar gizlenir)
   basarisiz <id> "<tried and failed + why>"   note a fix that did NOT work (do not retry) / tutmayan cozumu kaydet
@@ -40,9 +42,9 @@ import contextlib, json, os, re, shutil, subprocess, sys, time, datetime as dt, 
 from difflib import SequenceMatcher
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import normal, yonet
+import indeks, normal, yonet
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 D = os.environ.get("COZUM_AGI_DIR") or os.path.join(os.path.expanduser("~"), ".cozum-agi")
 F = os.path.join(D, "kayitlar.jsonl")
@@ -98,6 +100,9 @@ def oku_tum():
     if pf and os.path.abspath(pf) != os.path.abspath(F):
         ks += [dict(k, _kapsam="proje") for k in oku(pf)]
     return ks
+
+
+_OKU_TUM_OZGUN = oku_tum
 
 
 def yaz(kayitlar):
@@ -242,11 +247,78 @@ def puanla(k, metin):
     return max(j, SequenceMatcher(None, nm[:300], bm[:300]).ratio() * 0.6)
 
 
-def ara(metin, esik=0.34, en_cok=3):
-    """Önce eşleşme puanı (2 hane), eşitlikte proje kaydı, sonra güven (Wilson x yaşlanma)."""
-    r = sorted(((puanla(k, metin), k) for k in oku_tum()),
-               key=lambda x: (-round(x[0], 2), x[1].get("_kapsam") != "proje", -yonet.guven(x[1])))
+def _sirala(puanli):
+    return sorted(puanli, key=lambda x: (-round(x[0], 2), x[1].get("_kapsam") != "proje", -yonet.guven(x[1])))
+
+
+def _arama_kaynaklari():
+    ks = [(F, None)]
+    pf = proje_dosyasi() if BIRLESIK else None
+    if pf and os.path.abspath(pf) != os.path.abspath(F):
+        ks.append((pf, "proje"))
+    return ks
+
+
+def lineer_ara(metin, esik=0.34, en_cok=3):
+    """Eski davranış: tüm kayıtları okuyup puanlar (FTS5 yokken ya da oku_tum değiştirilmişken kullanılır)."""
+    r = _sirala((puanla(k, metin), k) for k in oku_tum())
     return [(p, k) for p, k in r if p >= esik][:en_cok]
+
+
+def ara(metin, esik=0.34, en_cok=3):
+    """Önce kesin imza + FTS5 BM25 ilk 15 aday, sonra eşleşme puanı (2 hane), eşitlikte proje kaydı,
+    sonra güven (Wilson x yaşlanma). FTS5 yoksa lineer taramaya sessiz düşer."""
+    if oku_tum is not _OKU_TUM_OZGUN:
+        return lineer_ara(metin, esik, en_cok)
+    adaylar = indeks.ara_adaylari(metin, _arama_kaynaklari())
+    if adaylar is None:
+        return lineer_ara(metin, esik, en_cok)
+    r = _sirala((puanla(k, metin), k) for k in adaylar)
+    return [(p, k) for p, k in r if p >= esik][:en_cok]
+
+
+DUSUK_WILSON = 0.30
+
+
+def istatistik(kayitlar=None):
+    """Kayıt dağılımı, en sık vuran 5 kayıt, 180+ gün bayat ve düşük Wilson puanlı kayıtlar."""
+    ks = oku_tum() if kayitlar is None else kayitlar
+    alan, kapsam = {}, {"genel": 0, "proje": 0}
+    bayat, dusuk = [], []
+    for k in ks:
+        a = str(k.get("alan") or "genel")
+        alan[a] = alan.get(a, 0) + 1
+        kapsam["proje" if k.get("_kapsam") == "proje" else "genel"] += 1
+        if yonet.eski_mi(k, 180):
+            bayat.append(str(k.get("id", "?")))
+        iyi, kotu = int(k.get("isabet") or 0), int(k.get("tutmadi") or 0)
+        if iyi + kotu > 0 and yonet.wilson(iyi, kotu) < DUSUK_WILSON:
+            dusuk.append(str(k.get("id", "?")))
+    kullananlar = [k for k in ks if int(k.get("isabet") or 0) > 0]
+    en_sik = sorted(kullananlar, key=lambda k: (-int(k.get("isabet") or 0), -int(k.get("tutmadi") or 0),
+                                                 str(k.get("id", ""))))[:5]
+    return {
+        "toplam": len(ks),
+        "alan": dict(sorted(alan.items())),
+        "kapsam": kapsam,
+        "en_sik": [{"id": str(k.get("id", "?")), "isabet": int(k.get("isabet") or 0),
+                    "tutmadi": int(k.get("tutmadi") or 0), "belirti": str(k.get("belirti", ""))[:120]}
+                   for k in en_sik],
+        "bayat_180": bayat,
+        "dusuk_wilson": dusuk,
+        "dusuk_wilson_esigi": DUSUK_WILSON,
+    }
+
+
+def istatistik_metni(st):
+    satir = [f"toplam: {st['toplam']} kayıt",
+             f"kapsam: genel {st['kapsam']['genel']}, proje {st['kapsam']['proje']}",
+             "alan: " + (", ".join(f"{a} {n}" for a, n in st["alan"].items()) or "yok"),
+             "en sık vuran 5:"]
+    satir += [f"  [{x['id']}] isabet {x['isabet']}/tutmadı {x['tutmadi']} — {x['belirti']}" for x in st["en_sik"]] or ["  yok"]
+    satir.append(f"180+ gün bayat ({len(st['bayat_180'])}): " + (", ".join(st["bayat_180"]) or "yok"))
+    satir.append(f"düşük Wilson < {st['dusuk_wilson_esigi']:.2f} ({len(st['dusuk_wilson'])}): " + (", ".join(st["dusuk_wilson"]) or "yok"))
+    return "\n".join(satir)
 
 
 def bicim(p, k):
@@ -326,8 +398,26 @@ def main(a):
             return 0
     cmd = a[0]
     if cmd == "ara":
-        r = ara(" ".join(a[1:]), esik=0.2, en_cok=5)
-        print("\n".join(bicim(p, k) for p, k in r) or "no match / eşleşme yok — after solving, record it with `ekle`")
+        arg = a[1:]
+        json_cikti = "--json" in arg
+        if json_cikti:
+            arg = [x for x in arg if x != "--json"]
+        r = ara(" ".join(arg), esik=0.2, en_cok=5)
+        if json_cikti:
+            print(json.dumps([{"id": str(k.get("id", "?")), "puan": round(p, 2),
+                               "kapsam": k.get("_kapsam") or "genel", "cozum": k.get("cozum", ""),
+                               "basarisiz": [b.get("not", "") if isinstance(b, dict) else str(b)
+                                             for b in (k.get("basarisiz") or [])]}
+                              for p, k in r], ensure_ascii=False))
+        else:
+            print("\n".join(bicim(p, k) for p, k in r) or "no match / eşleşme yok — after solving, record it with `ekle`")
+        return 0
+    if cmd == "istatistik":
+        st = istatistik()
+        if "--json" in a[1:]:
+            print(json.dumps(st, ensure_ascii=False))
+        else:
+            print(istatistik_metni(st))
         return 0
     if cmd == "sar":
         komut = a[1:]

@@ -48,6 +48,30 @@ class KurTest(Taban):
         with open(self.dosya(".codex", "hooks.json"), encoding="utf-8") as f:
             self.assertEqual(list(json.load(f)["hooks"]), ["PostToolUse"])
 
+    def test_copilot_ev_yolu_kuru_calisma_ve_hook_semasi(self):
+        copilot_ev = os.path.join(self.tmp, "copilot-home")
+        self.env["COPILOT_HOME"] = copilot_ev
+        yol = os.path.join(copilot_ev, "hooks", "hata-hafizasi.json")
+
+        rc, out = self.kur("--hedef", "copilot")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("kuru çalışma", out)
+        self.assertFalse(os.path.exists(yol))
+
+        rc, out = self.kur("--hedef", "copilot", "--yaz")
+        self.assertEqual(rc, 0, out)
+        with open(yol, encoding="utf-8") as f:
+            v = json.load(f)
+        self.assertEqual(v["version"], 1)
+        hook = v["hooks"]["postToolUseFailure"][0]
+        self.assertEqual(hook["timeoutSec"], 10)
+        self.assertIn("--copilot", hook["bash"])
+        self.assertIn("--copilot", hook["powershell"])
+
+        rc, out = self.kur("--hedef", "copilot", "--yaz")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("zaten kurulu", out)
+
     def test_bozuk_json_dokunulmaz_desteksiz_arac_kanca_yazmaz(self):
         yol = self.dosya(".claude", "settings.json")
         os.makedirs(os.path.dirname(yol))

@@ -268,5 +268,80 @@ class CopilotTest(Taban):
         self.assertIn("--copilot", v["hooks"]["postToolUseFailure"][0]["bash"])
 
 
+class AramaJsonTest(Taban):
+    def test_ara_json_gecerli_ve_alanlari_tam(self):
+        rc, out = self.kos("cozum.py", "ara", "--json", "Error: build failed\nschema is version 3, expected 4 after upgrade")
+        self.assertEqual(rc, 0, out)
+        veri = json.loads(out)
+        self.assertIsInstance(veri, list)
+        self.assertTrue(veri)
+        ilk = veri[0]
+        self.assertEqual(ilk["id"], "C001")
+        for alan in ("id", "puan", "kapsam", "cozum", "basarisiz"):
+            self.assertIn(alan, ilk)
+        self.assertEqual(ilk["kapsam"], "genel")
+        self.assertIsInstance(ilk["puan"], (int, float))
+        self.assertIsInstance(ilk["basarisiz"], list)
+        self.assertIn("migrate", ilk["cozum"])
+
+    def test_ara_json_eslesme_yoksa_bos_liste(self):
+        rc, out = self.kos("cozum.py", "ara", "--json", "zzzz qqqq wwww")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(json.loads(out), [])
+
+    def test_ara_json_basarisiz_notlari_ve_proje_kapsami(self):
+        yaz_kayitlar(os.path.join(self.tmp, "proje", ".hata-hafizasi", "kayitlar.jsonl"), [
+            {"id": "P001", "belirti": "kuantum derleme hatasi omega", "imza": "kuantum derleme hatasi", "cozum": "düzelt",
+             "basarisiz": [{"tarih": "2026-12-01", "not": "eski deneme tutmadı"}]}])
+        r = subprocess.run([sys.executable, "-X", "utf8", os.path.join(COZUM, "cozum.py"), "ara", "--json",
+                            "kuantum derleme hatasi omega"], capture_output=True, text=True, encoding="utf-8",
+                           env=self.env, cwd=os.path.join(self.tmp, "proje"), timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        veri = json.loads(r.stdout)
+        self.assertEqual(veri[0]["id"], "P001")
+        self.assertEqual(veri[0]["kapsam"], "proje")
+        self.assertEqual(veri[0]["basarisiz"], ["eski deneme tutmadı"])
+
+
+class IstatistikTest(Taban):
+    def test_istatistik_json_ve_metin(self):
+        yaz_kayitlar(os.path.join(self.veri, "kayitlar.jsonl"), [
+            {"id": "C001", "tarih": "2024-01-01", "alan": "wp", "belirti": "bir", "cozum": "x",
+             "isabet": 5, "tutmadi": 0, "basarisiz": []},
+            {"id": "C002", "tarih": dt.date.today().isoformat(), "alan": "wp", "belirti": "iki", "cozum": "x",
+             "isabet": 0, "tutmadi": 3, "basarisiz": []},
+            {"id": "C003", "tarih": dt.date.today().isoformat(), "alan": "db", "belirti": "üç", "cozum": "x",
+             "isabet": 3, "tutmadi": 0, "basarisiz": []},
+            {"id": "C004", "tarih": dt.date.today().isoformat(), "alan": "db", "belirti": "dört", "cozum": "x",
+             "isabet": 2, "tutmadi": 0, "basarisiz": []}])
+        rc, out = self.kos("cozum.py", "istatistik", "--json")
+        self.assertEqual(rc, 0, out)
+        st = json.loads(out)
+        self.assertEqual(st["toplam"], 4)
+        self.assertEqual(st["alan"], {"db": 2, "wp": 2})
+        self.assertEqual(st["kapsam"], {"genel": 4, "proje": 0})
+        self.assertEqual([x["id"] for x in st["en_sik"]], ["C001", "C003", "C004"])
+        self.assertIn("C001", st["bayat_180"])
+        self.assertNotIn("C002", st["bayat_180"])
+        self.assertEqual(st["dusuk_wilson"], ["C002"])
+        rc, metin = self.kos("cozum.py", "istatistik")
+        self.assertEqual(rc, 0, metin)
+        self.assertIn("toplam: 4 kayıt", metin)
+        self.assertIn("C002", metin)
+        self.assertNotIn('"toplam"', metin)
+
+    def test_istatistik_proje_dagilimi(self):
+        yaz_kayitlar(os.path.join(self.tmp, "proje", ".hata-hafizasi", "kayitlar.jsonl"), [
+            {"id": "P001", "tarih": dt.date.today().isoformat(), "alan": "wp", "belirti": "p", "cozum": "x",
+             "isabet": 1, "basarisiz": []}])
+        r = subprocess.run([sys.executable, "-X", "utf8", os.path.join(COZUM, "cozum.py"), "istatistik", "--json"],
+                           capture_output=True, text=True, encoding="utf-8", env=self.env,
+                           cwd=os.path.join(self.tmp, "proje"), timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = json.loads(r.stdout)
+        self.assertEqual(st["toplam"], 3)
+        self.assertEqual(st["kapsam"], {"genel": 2, "proje": 1})
+
+
 if __name__ == "__main__":
     unittest.main()
